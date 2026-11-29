@@ -9,7 +9,9 @@ enum AgentTool {
   ocr('Scan OCR'),
   email('Email Draft'),
   whatsapp('WhatsApp Draft'),
-  reminder('Local Reminder');
+  reminder('Local Reminder'),
+  calendar('Calendar Event'),
+  contact('Save Contact');
 
   final String label;
   const AgentTool(this.label);
@@ -61,6 +63,26 @@ class AgentDefinition {
   });
 
   bool hasTool(AgentTool tool) => tools.contains(tool);
+}
+
+class AgentRunRecord {
+  final String id;
+  final String title;
+  final DateTime createdAt;
+
+  const AgentRunRecord({
+    required this.id,
+    required this.title,
+    required this.createdAt,
+  });
+
+  factory AgentRunRecord.fromMap(Map<String, Object?> map) {
+    return AgentRunRecord(
+      id: map['Id'] as String,
+      title: map['Title'] as String,
+      createdAt: DateTime.parse(map['CreatedAt'] as String),
+    );
+  }
 }
 
 class AgentMessageRecord {
@@ -135,32 +157,21 @@ class AgentService {
           'ready to send. Output ONLY the message text with no markdown or quotes.',
     ),
     const AgentDefinition(
-      id: 'rag_researcher',
-      name: 'Knowledge RAG',
-      description: 'Search indexed docs & produce cited answers or handoffs',
-      icon: '📚',
-      category: 'Knowledge',
-      tools: [AgentTool.rag, AgentTool.llm],
-      inputPlaceholder:
-          'Ask a question across your indexed Knowledge Base documents...',
-      systemPrompt:
-          'You are Edged Knowledge Agent. Answer strictly using the retrieved excerpts '
-          'and cite sources like [filename §chunk]. Be concise and accurate.',
-    ),
-    const AgentDefinition(
-      id: 'ocr_extractor',
-      name: 'Image & Text OCR',
-      description: 'Read text from any photo, document, screenshot, or receipt offline',
-      icon: '🧾',
+      id: 'card_to_email',
+      name: 'Card to Email',
+      description: 'Photo of any visiting card (multi-language) → pre-filled email',
+      icon: '💼',
       category: 'Vision',
-      tools: [AgentTool.ocr, AgentTool.llm],
+      tools: [AgentTool.ocr, AgentTool.llm, AgentTool.email],
       inputPlaceholder:
-          'What should I extract or answer from this image? (e.g. Summarize, key points, or totals)',
+          'Optional note (e.g. "Nice meeting you at the expo, let\'s connect next week" or leave blank)...',
       systemPrompt:
-          'You are Edged OCR Agent. Read the extracted OCR text from the image '
-          '(which may be a document, note, screenshot, sign, or receipt) and answer '
-          'the user\'s request directly using only what is in the text. Do not assume '
-          'or complain about missing receipt fields like merchant or total unless the user specifically asks for them.',
+          'You are Edged Business Card Email Agent. Read the visiting card text '
+          '(which may be in any language or script) and any optional user note. '
+          'Extract the recipient email address and draft a polite, concise email using ONLY:\n'
+          'TO: <email address found on the card, or leave blank if none>\n'
+          'SUBJECT: <concise subject>\n'
+          'BODY:\n<email body in the language requested by the user, or English by default>',
     ),
     const AgentDefinition(
       id: 'action_reminder',
@@ -174,6 +185,39 @@ class AgentService {
       systemPrompt:
           'You are Edged Reminder Agent. Extract the single most important action item '
           'in under 12 words on the first line, followed by a brief 1-sentence note.',
+    ),
+    const AgentDefinition(
+      id: 'calendar_event',
+      name: 'Calendar Event',
+      description: 'Extract event details & open native Calendar pre-filled',
+      icon: '📅',
+      category: 'Automation',
+      tools: [AgentTool.llm, AgentTool.calendar],
+      inputPlaceholder:
+          'Paste an invite, message, or scanned flyer (e.g. Dentist on 2026-12-05 at 10:30)...',
+      systemPrompt:
+          'You are Edged Calendar Agent. Extract event details using ONLY these plain-text fields:\n'
+          'TITLE: <short event title>\n'
+          'DATE: <YYYY-MM-DD HH:MM in 24h format, or leave blank if unknown>\n'
+          'LOCATION: <location or blank>\n'
+          'NOTES: <concise 1-2 sentence notes>',
+    ),
+    const AgentDefinition(
+      id: 'contact_saver',
+      name: 'Save Contact',
+      description: 'Extract contact info from text or business cards into Contacts',
+      icon: '👤',
+      category: 'Automation',
+      tools: [AgentTool.llm, AgentTool.contact],
+      inputPlaceholder:
+          'Paste contact details or send scanned business card text...',
+      systemPrompt:
+          'You are Edged Contact Agent. Extract contact details using ONLY these plain-text fields:\n'
+          'NAME: <full name>\n'
+          'PHONE: <phone number or blank>\n'
+          'EMAIL: <email address or blank>\n'
+          'COMPANY: <company or organization or blank>\n'
+          'NOTES: <role or brief note>',
     ),
     const AgentDefinition(
       id: 'daily_briefing',
@@ -200,7 +244,9 @@ class AgentService {
         category: s.category,
         systemPrompt: s.systemPrompt,
         inputPlaceholder: s.inputPlaceholder,
-        tools: const [AgentTool.llm],
+        tools: s.id == 'code_explainer'
+            ? const [AgentTool.ocr, AgentTool.llm]
+            : const [AgentTool.llm],
         isBuiltIn: true,
       ),
   ];
@@ -210,6 +256,62 @@ class AgentService {
       if (a.id == id) return a;
     }
     return null;
+  }
+
+  /// Fast offline hybrid intent router that picks the best matching Agent
+  /// for a natural-language request (typed or spoken).
+  static AgentDefinition routePrompt(
+    String query,
+    List<AgentDefinition> availableAgents,
+  ) {
+    final q = query.toLowerCase();
+    AgentDefinition? find(String id) {
+      for (final a in availableAgents) {
+        if (a.id == id) return a;
+      }
+      return getBuiltInById(id);
+    }
+
+    if (RegExp(r'\b(visiting card|business card)\b').hasMatch(q) &&
+        RegExp(r'\b(email|mail)\b').hasMatch(q)) {
+      return find('card_to_email') ?? availableAgents.first;
+    }
+    if (RegExp(r'\b(calendar|meeting|appointment|event|invite|book)\b')
+        .hasMatch(q)) {
+      return find('calendar_event') ?? availableAgents.first;
+    }
+    if (RegExp(r'\b(contact|business card|save number|vcard|phonebook)\b')
+        .hasMatch(q)) {
+      return find('contact_saver') ?? availableAgents.first;
+    }
+    if (RegExp(r'\b(whatsapp|wa\b|text him|text her|send message)\b')
+        .hasMatch(q)) {
+      return find('scheduled_whatsapp') ?? availableAgents.first;
+    }
+    if (RegExp(r'\b(email|mail|subject|draft mail|reply to)\b').hasMatch(q)) {
+      return find('scheduled_email') ?? availableAgents.first;
+    }
+    if (RegExp(r'\b(remind|reminder|alert me|don.?t forget|todo|due)\b')
+        .hasMatch(q)) {
+      return find('action_reminder') ?? availableAgents.first;
+    }
+    if (RegExp(r'\b(briefing|daily summary|overview|what.?s pending)\b')
+        .hasMatch(q)) {
+      return find('daily_briefing') ?? availableAgents.first;
+    }
+    if (RegExp(r'\b(code|snippet|function|algorithm|debug|explain code)\b')
+        .hasMatch(q)) {
+      return find('code_explainer') ?? availableAgents.first;
+    }
+    if (RegExp(r'\b(translate|translation|in hindi|in spanish|in french|in japanese)\b')
+        .hasMatch(q)) {
+      return find('translator') ?? availableAgents.first;
+    }
+    if (RegExp(r'\b(grammar|proofread|rewrite|polish|fix writing)\b')
+        .hasMatch(q)) {
+      return find('writing_assistant') ?? availableAgents.first;
+    }
+    return find('summarizer') ?? availableAgents.first;
   }
 
   Future<List<AgentDefinition>> getCustomAgents() async {
@@ -357,5 +459,26 @@ class AgentService {
       'ActionPayload': actionPayload,
       'CreatedAt': DateTime.now().toUtc().toIso8601String(),
     });
+  }
+
+  Future<List<AgentRunRecord>> getRecentRuns({int limit = 20}) async {
+    final db = await _db.database;
+    final rows = await db.query(
+      'AgentRunEntity',
+      orderBy: 'CreatedAt DESC',
+      limit: limit,
+    );
+    return rows.map(AgentRunRecord.fromMap).toList();
+  }
+
+  Future<List<AgentMessageRecord>> getRunMessages(String runId) async {
+    final db = await _db.database;
+    final rows = await db.query(
+      'AgentMessageEntity',
+      where: 'RunId = ?',
+      whereArgs: [runId],
+      orderBy: 'CreatedAt ASC',
+    );
+    return rows.map(AgentMessageRecord.fromMap).toList();
   }
 }

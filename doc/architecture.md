@@ -7,7 +7,7 @@ flowchart TB
     UI["Presentation Layer (lib/features/)<br/>5-Tab Shell (Chats, Knowledge, Scan, Agents, Settings) · /proactive"]
     PROV["State & DI (lib/providers/)<br/>Riverpod Providers · ensureModelLoadedFromWidget"]
     ENG["AI & Multimodal Engine (lib/engine/)<br/>ChatEngine · ModelManager · VoiceService · VisionEngine · AgentOrchestrator"]
-    DATA["Data & Domain Services (lib/data/)<br/>AppDatabase (SQLite v4) · AgentService · KnowledgeService · DocumentService · ProactiveService · AuthService · DeviceService"]
+    DATA["Data & Domain Services (lib/data/)<br/>AppDatabase (SQLite v4) · AgentService · BackupService · KnowledgeService · DocumentService · ProactiveService · AuthService · DeviceService"]
     NAT["Native & On-Device Runtimes<br/>llama_flutter_android · ML Kit OCR · speech_to_text · flutter_tts · workmanager · flutter_local_notifications · MainActivity.kt"]
 
     UI --> PROV
@@ -35,18 +35,19 @@ lib/
 │       ├── chat_engine.dart          # Single-flight mutex, anti-prompt holdback, llama_flutter_android
 │       ├── model_manager.dart        # Dio .part Range downloads, WakelockPlus, 99% orphan healing
 │       ├── voice_service.dart        # On-device English STT + sentence-buffered TTS + barge-in
-│       ├── vision_engine.dart        # Offline ML Kit Latin OCR -> ChatEngine Q&A
-│       ├── agent_orchestrator.dart   # Sequential A2A handoffs + RAG/OCR/Email/WhatsApp/Reminder tools
-│       └── skills_engine.dart        # 6 classic skill definitions (folded into AgentService)
+│       ├── vision_engine.dart        # Offline 5-script ML Kit OCR (Latin/Devanagari/CJK) -> ChatEngine Q&A
+│       ├── agent_orchestrator.dart   # Sequential A2A handoffs + RAG/OCR/Email/WhatsApp/Calendar/Contact/Reminder tools
+│       └── skills_engine.dart        # 4 utility skill definitions (folded into AgentService)
 ├── data/
 │   ├── database/app_database.dart    # sqflite edge_chat.db (version 4, 10 tables, onUpgrade + onOpen)
 │   └── services/
-│       ├── agent_service.dart        # 12 predefined Agents + custom SQLite Agents + A2A message logs
+│       ├── agent_service.dart        # 11 focused predefined Agents + Hybrid Smart Auto-Router + custom SQLite Agents + A2A logs
 │       ├── auth_service.dart         # Phone biometric/PIN App Lock (local_auth) + optional local Profile
+│       ├── backup_service.dart       # Offline JSON export & restore across all user tables + local Profile
 │       ├── chat_history_service.dart # Sessions & messages CRUD
 │       ├── custom_skills_service.dart# User-authored SQLite skills CRUD
 │       ├── document_service.dart     # .txt, .md, .docx, .pdf extraction + overlapping chunker
-│       ├── knowledge_service.dart    # Multi-doc RAG indexing + hybrid keyword/BM25 chunk retrieval
+│       ├── knowledge_service.dart    # Multi-doc RAG indexing + English suffix stemming + hybrid BM25 retrieval
 │       ├── proactive_service.dart    # Local reminders + Workmanager 24h daily briefing dispatcher
 │       └── device_service.dart         # RAM/storage probing + 1.5 GB OS headroom compatibility report
 ├── providers/                        # Riverpod providers + model_loader_helper.dart
@@ -60,9 +61,10 @@ lib/
 | Decision | Chosen Library / Pattern | Alternatives Rejected | Rationale |
 |---|---|---|---|
 | **On-Device LLM Runtime** | `llama_flutter_android` + `ChatEngine` mutex | Cloud REST APIs; raw JNI boilerplate | Runs quantized GGUF models (`Qwen3.5`, `Phi-4-mini`, `Gemma 3n`) 100% offline. A `Future`-chain mutex (`_synchronized`) prevents concurrent native inference calls from corrupting context memory. |
-| **Offline Voice I/O** | `speech_to_text` (`onDevice: true`) + `flutter_tts` | Bundling `whisper.cpp` / `sherpa_onnx` | Bundling a second `ggml`-based native plugin alongside `llama_flutter_android` risks duplicate `libggml.so` native symbol collisions and significantly increases APK/AAB size. Android's offline `SpeechRecognizer` + `flutter_tts` avoids `.so` conflicts and keeps APK size ~93.7 MB. |
-| **Offline Image & Receipt OCR** | `google_mlkit_text_recognition` (`TextRecognitionScript.latin`) | Multimodal `mmproj` pixel vision for all tiers; cloud OCR | Bundled Latin OCR runs in ~200 ms on any phone (including 4 GB RAM devices where `mmproj` is too heavy) and extracts crisp text for `ChatEngine` Q&A. Non-Latin script dependencies remain `compileOnly` and are silenced in `proguard-rules.pro`. |
-| **Offline Knowledge Base (RAG)** | `sqflite` + hybrid phrase/BM25 keyword scoring | Heavy native vector DBs / C++ embedding runtimes | Zero extra `.so` binaries, predictable RAM usage, instant indexing, and deterministic `[filename §chunk]` citations across `.txt`, `.md`, `.docx`, and `.pdf`. |
+| **Offline Voice I/O** | `speech_to_text` (`onDevice: true`) + `flutter_tts` | Bundling `whisper.cpp` / `sherpa_onnx` | Bundling a second `ggml`-based native plugin alongside `llama_flutter_android` risks duplicate `libggml.so` native symbol collisions and significantly increases APK/AAB size. Android's offline `SpeechRecognizer` + `flutter_tts` avoids `.so` conflicts and supports hands-free voice loops. |
+| **Offline Image & Card OCR** | `google_mlkit_text_recognition` (5 scripts: Latin, Devanagari, Chinese, Japanese, Korean) | Multimodal `mmproj` pixel vision for all tiers; cloud OCR | Bundled 5-script OCR runs offline on any phone (including 4 GB RAM devices where `mmproj` is too heavy) and extracts crisp multilingual text from documents, visiting cards, notes, screenshots, and receipts for `ChatEngine` & Agents (~2.4 MB extra for 4 non-Latin scripts). |
+| **Offline Knowledge Base (RAG)** | `sqflite` + English suffix stemming + hybrid phrase/BM25 scoring | Heavy native vector DBs / C++ embedding runtimes | Zero extra `.so` binaries, predictable RAM usage, instant indexing, and deterministic tappable `[filename §chunk]` citations across `.txt`, `.md`, `.docx`, and `.pdf`. |
+| **Calendar & Contact Actions** | Native `Intent.ACTION_INSERT` (`CalendarContract` & `ContactsContract`) via `MainActivity.kt` | Declaring `READ/WRITE_CALENDAR` or `READ/WRITE_CONTACTS` | Opens the phone's native Calendar or Contacts UI pre-filled for 1-tap Save with **zero extra Android permissions**. |
 | **Android Document Picking** | `ACTION_OPEN_DOCUMENT` → temp cache file (`MainActivity.kt`) | Returning `ByteArray` over `MethodChannel` | Android's Binder IPC has a hard ~1 MB transaction buffer (`TransactionTooLargeException`). Streaming picked files to `cacheDir` and returning the path handles files up to 10 MB reliably. |
 | **Resumable Model Downloads** | `Dio` HTTP `Range` (`.part`) + `WakelockPlus` + lifecycle auto-resume | `FOREGROUND_SERVICE_DATA_SYNC` | Removing `FOREGROUND_SERVICE_DATA_SYNC` avoids Google Play's special-use video review blocker while keeping downloads reliable via `WakelockPlus`, `.part` resume, and automatic restart on `AppLifecycleState.resumed`. |
 | **Gallery Image Selection** | `image_picker` (system Photo Picker) without `READ_MEDIA_IMAGES` | Declaring `READ_MEDIA_IMAGES` | Android 13+ Photo Picker grants scoped access to user-selected images without broad gallery permissions, aligning with Google Play's Photo & Video policy. |

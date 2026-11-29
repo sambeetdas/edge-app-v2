@@ -19,6 +19,7 @@ class _ProactiveScreenState extends ConsumerState<ProactiveScreen> {
   final _reminderCtrl = TextEditingController();
   List<ProactiveReminderEntity> _reminders = [];
   Duration _selectedDelay = const Duration(minutes: 15);
+  DateTime? _customScheduleTime;
   bool _dailyBriefing = false;
   bool _isSummarizing = false;
   String _summary = '';
@@ -45,15 +46,54 @@ class _ProactiveScreenState extends ConsumerState<ProactiveScreen> {
     setState(() => _reminders = items);
   }
 
+  Future<void> _pickCustomDateTime() async {
+    final now = DateTime.now();
+    final initialDate = _customScheduleTime ?? now.add(const Duration(hours: 1));
+    final pickedDate = await showDatePicker(
+      context: context,
+      initialDate: initialDate.isBefore(now) ? now : initialDate,
+      firstDate: now,
+      lastDate: now.add(const Duration(days: 365)),
+    );
+    if (pickedDate == null || !mounted) return;
+    final pickedTime = await showTimePicker(
+      context: context,
+      initialTime: TimeOfDay.fromDateTime(initialDate),
+    );
+    if (pickedTime == null || !mounted) return;
+    final combined = DateTime(
+      pickedDate.year,
+      pickedDate.month,
+      pickedDate.day,
+      pickedTime.hour,
+      pickedTime.minute,
+    );
+    if (!combined.isAfter(DateTime.now())) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(content: Text('Please pick a future date and time.')),
+      );
+      return;
+    }
+    setState(() => _customScheduleTime = combined);
+  }
+
   Future<void> _addReminder() async {
     final title = _reminderCtrl.text.trim();
     if (title.isEmpty) return;
     _reminderCtrl.clear();
 
+    final delay = _customScheduleTime != null
+        ? () {
+            final diff = _customScheduleTime!.difference(DateTime.now());
+            return diff.isNegative ? const Duration(minutes: 1) : diff;
+          }()
+        : _selectedDelay;
+
     await ref.read(proactiveServiceProvider).addReminder(
           title: title,
-          delay: _selectedDelay,
+          delay: delay,
         );
+    if (mounted) setState(() => _customScheduleTime = null);
     await _loadReminders();
     if (!mounted) return;
     ScaffoldMessenger.of(context).showSnackBar(
@@ -297,6 +337,7 @@ class _ProactiveScreenState extends ConsumerState<ProactiveScreen> {
                   const SizedBox(height: 10),
                   Wrap(
                     spacing: 8,
+                    runSpacing: 6,
                     children: [
                       for (final opt in const [
                         ('15 min', Duration(minutes: 15)),
@@ -306,10 +347,30 @@ class _ProactiveScreenState extends ConsumerState<ProactiveScreen> {
                       ])
                         ChoiceChip(
                           label: Text(opt.$1),
-                          selected: _selectedDelay == opt.$2,
-                          onSelected: (_) =>
-                              setState(() => _selectedDelay = opt.$2),
+                          selected: _customScheduleTime == null &&
+                              _selectedDelay == opt.$2,
+                          onSelected: (_) => setState(() {
+                            _customScheduleTime = null;
+                            _selectedDelay = opt.$2;
+                          }),
                         ),
+                      ActionChip(
+                        avatar: Icon(
+                          Icons.event_rounded,
+                          size: 16,
+                          color: _customScheduleTime != null
+                              ? theme.colorScheme.primary
+                              : null,
+                        ),
+                        label: Text(
+                          _customScheduleTime != null
+                              ? '${_customScheduleTime!.day}/${_customScheduleTime!.month} '
+                                  '${_customScheduleTime!.hour.toString().padLeft(2, '0')}:'
+                                  '${_customScheduleTime!.minute.toString().padLeft(2, '0')}'
+                              : 'Pick Date & Time',
+                        ),
+                        onPressed: _pickCustomDateTime,
+                      ),
                     ],
                   ),
                   const SizedBox(height: 12),

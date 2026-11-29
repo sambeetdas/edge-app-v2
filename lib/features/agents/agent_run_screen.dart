@@ -1,8 +1,10 @@
 import 'dart:io';
 
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:image_picker/image_picker.dart';
+import 'package:intl/intl.dart';
 import 'package:url_launcher/url_launcher.dart';
 
 import '../../core/widgets/structured_response_card.dart';
@@ -13,14 +15,23 @@ import '../../providers/model_loader_helper.dart';
 
 class AgentRunScreen extends ConsumerStatefulWidget {
   final String agentId;
+  final String? initialInput;
+  final bool initialAttachKnowledge;
 
-  const AgentRunScreen({super.key, required this.agentId});
+  const AgentRunScreen({
+    super.key,
+    required this.agentId,
+    this.initialInput,
+    this.initialAttachKnowledge = false,
+  });
 
   @override
   ConsumerState<AgentRunScreen> createState() => _AgentRunScreenState();
 }
 
 class _AgentRunScreenState extends ConsumerState<AgentRunScreen> {
+  static const _deviceChannel = MethodChannel('com.edgedai.app/device');
+
   final _inputCtrl = TextEditingController();
   final _recipientCtrl = TextEditingController();
   final _picker = ImagePicker();
@@ -30,6 +41,9 @@ class _AgentRunScreenState extends ConsumerState<AgentRunScreen> {
   String? _handoffAgentId;
   File? _imageFile;
   Duration _scheduleDelay = Duration.zero;
+  DateTime? _customScheduleTime;
+  bool _attachKnowledge = false;
+  bool _isListening = false;
   bool _isRunning = false;
   String? _error;
   final List<AgentStepEvent> _steps = [];
@@ -37,11 +51,18 @@ class _AgentRunScreenState extends ConsumerState<AgentRunScreen> {
   @override
   void initState() {
     super.initState();
+    if (widget.initialInput != null && widget.initialInput!.trim().isNotEmpty) {
+      _inputCtrl.text = widget.initialInput!.trim();
+    }
+    _attachKnowledge = widget.initialAttachKnowledge;
     _loadAgent();
   }
 
   @override
   void dispose() {
+    if (_isListening) {
+      ref.read(voiceServiceProvider).stopListening();
+    }
     _inputCtrl.dispose();
     _recipientCtrl.dispose();
     super.dispose();
@@ -73,6 +94,40 @@ class _AgentRunScreenState extends ConsumerState<AgentRunScreen> {
     }
   }
 
+  Future<void> _pickCustomDateTime() async {
+    final now = DateTime.now();
+    final date = await showDatePicker(
+      context: context,
+      initialDate: now,
+      firstDate: now,
+      lastDate: now.add(const Duration(days: 365)),
+    );
+    if (date == null || !mounted) return;
+    final time = await showTimePicker(
+      context: context,
+      initialTime: TimeOfDay.fromDateTime(now.add(const Duration(minutes: 15))),
+    );
+    if (time == null || !mounted) return;
+    final scheduled = DateTime(
+      date.year,
+      date.month,
+      date.day,
+      time.hour,
+      time.minute,
+    );
+    final diff = scheduled.difference(DateTime.now());
+    if (diff.isNegative || diff.inSeconds < 30) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(content: Text('Please pick a future date & time.')),
+      );
+      return;
+    }
+    setState(() {
+      _customScheduleTime = scheduled;
+      _scheduleDelay = diff;
+    });
+  }
+
   Future<void> _run() async {
     final agent = _agent;
     if (agent == null || _isRunning) return;
@@ -97,6 +152,7 @@ class _AgentRunScreenState extends ConsumerState<AgentRunScreen> {
         handoff = _allAgents.where((a) => a.id == _handoffAgentId).firstOrNull;
       }
 
+      final profile = await ref.read(authServiceProvider).getProfile();
       await for (final event in ref.read(agentOrchestratorProvider).runAgentChain(
             primaryAgent: agent,
             userInput: input,
@@ -104,6 +160,8 @@ class _AgentRunScreenState extends ConsumerState<AgentRunScreen> {
             imageFile: _imageFile,
             recipientTarget: _recipientCtrl.text.trim(),
             scheduleDelay: _scheduleDelay,
+            senderName: profile.name,
+            attachKnowledge: _attachKnowledge,
           )) {
         if (!mounted) return;
         setState(() {
@@ -125,11 +183,67 @@ class _AgentRunScreenState extends ConsumerState<AgentRunScreen> {
     }
   }
 
+  Future<void> _toggleListening() async {
+    final voice = ref.read(voiceServiceProvider);
+    if (_isListening) {
+      await voice.stopListening();
+      if (mounted) setState(() => _isListening = false);
+      return;
+    }
+    setState(() => _isListening = true);
+    final started = await voice.startListening(
+      onResult: (text, isFinal) {
+        if (!mounted) return;
+        setState(() {
+          _inputCtrl.text = text;
+          if (isFinal) _isListening = false;
+        });
+      },
+    );
+    if (!started && mounted) {
+      setState(() => _isListening = false);
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(
+          content: Text('Offline speech recognition is unavailable on this device.'),
+        ),
+      );
+    }
+  }
+
   Future<void> _launchAction(String url) async {
     final uri = Uri.tryParse(url);
-    if (uri != null) {
-      await launchUrl(uri, mode: LaunchMode.externalApplication);
+    if (uri == null) return;
+    if (uri.scheme == 'edged') {
+      try {
+        if (uri.host == 'calendar') {
+          await _deviceChannel.invokeMethod('insertCalendarEvent', {
+            'title': uri.queryParameters['title'] ?? 'Edged Event',
+            'description': uri.queryParameters['description'] ?? '',
+            'location': uri.queryParameters['location'] ?? '',
+            'beginTimeMillis': int.tryParse(uri.queryParameters['begin'] ?? ''),
+          });
+          return;
+        }
+        if (uri.host == 'contact') {
+          await _deviceChannel.invokeMethod('insertContact', {
+            'name': uri.queryParameters['name'] ?? '',
+            'phone': uri.queryParameters['phone'] ?? '',
+            'email': uri.queryParameters['email'] ?? '',
+            'company': uri.queryParameters['company'] ?? '',
+            'notes': uri.queryParameters['notes'] ?? '',
+          });
+          return;
+        }
+      } catch (e) {
+        if (mounted) {
+          ScaffoldMessenger.of(context).showSnackBar(
+            SnackBar(content: Text('Could not open app: $e')),
+          );
+        }
+        return;
+      }
     }
+    await launchUrl(uri, mode: LaunchMode.externalApplication);
   }
 
   @override
@@ -224,8 +338,30 @@ class _AgentRunScreenState extends ConsumerState<AgentRunScreen> {
             maxLines: 7,
             decoration: InputDecoration(
               hintText: agent.inputPlaceholder,
+              suffixIcon: IconButton(
+                tooltip: _isListening ? 'Stop voice input' : 'Speak instructions',
+                onPressed: _isRunning ? null : _toggleListening,
+                icon: Icon(
+                  _isListening ? Icons.mic_rounded : Icons.mic_none_rounded,
+                  color: _isListening ? theme.colorScheme.error : null,
+                ),
+              ),
             ),
           ),
+          if (!agent.hasTool(AgentTool.rag)) ...[
+            const SizedBox(height: 8),
+            Align(
+              alignment: Alignment.centerLeft,
+              child: FilterChip(
+                avatar: const Icon(Icons.menu_book_outlined, size: 16),
+                label: const Text('Attach Knowledge Base (RAG)'),
+                selected: _attachKnowledge,
+                onSelected: _isRunning
+                    ? null
+                    : (v) => setState(() => _attachKnowledge = v),
+              ),
+            ),
+          ],
           const SizedBox(height: 12),
           DropdownButtonFormField<String?>(
             initialValue: _handoffAgentId,
@@ -281,9 +417,23 @@ class _AgentRunScreenState extends ConsumerState<AgentRunScreen> {
                 ])
                   ChoiceChip(
                     label: Text(opt.$1),
-                    selected: _scheduleDelay == opt.$2,
-                    onSelected: (_) => setState(() => _scheduleDelay = opt.$2),
+                    selected:
+                        _customScheduleTime == null && _scheduleDelay == opt.$2,
+                    onSelected: (_) => setState(() {
+                      _customScheduleTime = null;
+                      _scheduleDelay = opt.$2;
+                    }),
                   ),
+                ActionChip(
+                  avatar: const Icon(Icons.calendar_today_outlined, size: 16),
+                  label: Text(
+                    _customScheduleTime != null
+                        ? DateFormat('MMM d, h:mm a')
+                            .format(_customScheduleTime!)
+                        : 'Pick Date & Time',
+                  ),
+                  onPressed: _pickCustomDateTime,
+                ),
               ],
             ),
           ],

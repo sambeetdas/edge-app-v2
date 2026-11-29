@@ -25,37 +25,38 @@
 - [x] `lib/engine/models/chat_models.dart` (`ChatMessage`, `ChatRequest`, `ModelOptions`, `DownloadProgress`, `DownloadedModelInfo`, `SkillDefinition`)
 - [x] `lib/engine/services/model_manager.dart` (Dio resumable download, wakelock, disk-full handling, metadata + 99% orphan healing)
 - [x] `lib/engine/services/chat_engine.dart` (single-flight mutex, anti-prompt buffer, `llama_flutter_android` + offline fallback)
-- [x] `lib/engine/services/skills_engine.dart` (6 built-in skills)
-- [x] `lib/engine/services/vision_engine.dart` (offline ML Kit Latin OCR + `ChatEngine` Q&A)
-- [x] `lib/engine/services/voice_service.dart` (on-device English STT + `flutter_tts` with barge-in)
-- [x] `lib/engine/services/agent_orchestrator.dart` (sequential A2A handoffs, RAG/OCR/Email/WhatsApp/Reminder tool execution)
+- [x] `lib/engine/services/skills_engine.dart` (4 utility skills: Summarizer, Translator, Code Explainer with OCR, Writing & Grammar)
+- [x] `lib/engine/services/vision_engine.dart` (offline 5-script ML Kit OCR: Latin, Devanagari, Chinese, Japanese, Korean + `ChatEngine` Q&A)
+- [x] `lib/engine/services/voice_service.dart` (on-device English STT + `flutter_tts` with hands-free loop & barge-in)
+- [x] `lib/engine/services/agent_orchestrator.dart` (sequential A2A handoffs, optional RAG attachment, auto-`To:` email extraction, Calendar/Contact/Email/WhatsApp/Reminder tools)
 
 ## 4. Data & Persistence (`lib/data/` & `lib/providers/`)
 - [x] `lib/data/database/app_database.dart` (`edge_chat.db` v4 with 10 tables including Knowledge, Proactive, and Agent entities)
 - [x] `lib/data/services/auth_service.dart` (phone biometric/PIN App Lock via `local_auth` + optional local `UserProfile`)
+- [x] `lib/data/services/backup_service.dart` (offline JSON export & restore across all user tables + local `UserProfile`)
 - [x] `lib/data/services/chat_history_service.dart`
-- [x] `lib/data/services/agent_service.dart` (12 predefined Agents + custom SQLite Agents + A2A message logs)
+- [x] `lib/data/services/agent_service.dart` (11 focused predefined Agents + Hybrid Smart Auto-Router + custom SQLite Agents + A2A run history)
 - [x] `lib/data/services/games_service.dart` (9 built-in games + custom games CRUD)
 - [x] `lib/data/services/document_service.dart` (`.txt`, `.md`, `.docx`, `.pdf` extraction, chunking, token truncation)
-- [x] `lib/data/services/knowledge_service.dart` (multi-doc SQLite RAG + hybrid keyword/BM25 retrieval + citations)
+- [x] `lib/data/services/knowledge_service.dart` (multi-doc SQLite RAG + English suffix stemming + hybrid BM25 retrieval + citations)
 - [x] `lib/data/services/proactive_service.dart` (`workmanager` 24h daily briefing + `flutter_local_notifications` reminders)
 - [x] `lib/data/services/device_service.dart` (RAM/storage compatibility + device context string)
 - [x] `lib/providers/app_providers.dart` & `lib/providers/model_loader_helper.dart`
 
 ## 5. UI Features & Navigation (`lib/features/`, `lib/app.dart`, `lib/main.dart`)
 - [x] `LoadingScreen` (phone biometric/PIN unlock gate on launch)
-- [x] `MainShellScreen` (5-tab navigation: `Chats`, `Knowledge`, `Scan`, `Agents`, `Settings`)
-- [x] `ChatListScreen`, `ChatScreen` (voice reply + mic + barge-in), `ChatBubbleWidget`
-- [x] `DocumentQaScreen` (Knowledge Base with multi-doc RAG & source citations)
-- [x] `ImageQaScreen` (Scan & Receipt OCR with ML Kit + quick-action chips)
-- [x] `ProactiveScreen` (`/proactive`: Daily Briefing + Smart Reminders)
-- [x] `AgentsScreen`, `AgentRunScreen` (live A2A step cards + Email/WhatsApp actions), `CreateAgentScreen`
-- [x] `SettingsScreen` (App Lock toggle + optional local Profile), `ModelSelectionScreen` (device-aware `Best for Device` pick), `ModelDownloadScreen` (auto-resume on foreground return)
+- [x] `MainShellScreen` (adaptive 5-tab navigation: `Chats`, `Knowledge`, `Scan`, `Agents`, `Settings` + tablet `NavigationRail`)
+- [x] `ChatListScreen` (real-time search), `ChatScreen` (live `t/s`, profile name, hands-free voice loop, mic + barge-in), `ChatBubbleWidget`
+- [x] `DocumentQaScreen` (Knowledge Base with multi-doc RAG, tappable citation sheets, and Continue in Chat)
+- [x] `ImageQaScreen` (5-script Scan & Image OCR + Continue in Chat + Run Agent on Scan)
+- [x] `ProactiveScreen` (`/proactive`: Daily Briefing + Smart Reminders with custom Pick Date & Time)
+- [x] `AgentsScreen` (Smart Auto-Router bar + voice quick capture + Recent Runs history), `AgentRunScreen` (voice input, Attach RAG toggle, custom Date/Time, Calendar/Contact/Email/WhatsApp actions), `CreateAgentScreen`
+- [x] `SettingsScreen` (Why 100% Offline card, App Lock toggle, optional local Profile, Local Backup & Restore JSON), `ModelSelectionScreen` (device-aware `Best for Device` pick), `ModelDownloadScreen` (auto-resume on foreground return)
 - [x] `dist/play_store_assets/` (512x512 icon, 1024x500 feature graphic, phone screenshots, store listing copy; untracked) & Play Store Closed Alpha `1.0.0+4` bundle
 
 ## 6. Tests & Verification
-- [x] `test/edged_core_test.dart` (unit tests for `ModelTier`, `PromptFormat`, built-in skills/games/countries)
-- [x] `test/services_unit_test.dart` (unit tests for `DocumentService` including `chunkText`, `DeviceCompatibilityReport`, `PromptFormat`, `ChatEngine`)
+- [x] `test/edged_core_test.dart` (unit tests for `ModelTier`, `PromptFormat`, built-in skills/agents/countries)
+- [x] `test/services_unit_test.dart` (unit tests for `DocumentService`, `DeviceCompatibilityReport`, `PromptFormat`, `ChatEngine`, `AgentOrchestrator` A2A + visiting card auto-email, `AgentService.routePrompt`)
 - [x] `integration_test/app_e2e_test.dart`
-- [x] `dart analyze --no-fatal-warnings` (0 errors) & `flutter test --no-pub` (12/12 passed)
-- [x] Signed release APK + AAB built via `.\android-pack.ps1 -AppBundle` and verified on physical Android device (`ZD222XK2FC`)
+- [x] `dart analyze --no-fatal-warnings` (0 errors) & `flutter test --no-pub` (16/16 passed)
+- [x] Signed release APK (98.6 MB) + AAB (79.91 MB) built via `.\android-pack.ps1 -AppBundle` and verified on physical Android device (`ZD222XK2FC`)

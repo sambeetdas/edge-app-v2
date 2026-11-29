@@ -5,6 +5,7 @@ import 'package:flutter_secure_storage/flutter_secure_storage.dart';
 import '../data/database/app_database.dart';
 import '../data/services/agent_service.dart';
 import '../data/services/auth_service.dart';
+import '../data/services/backup_service.dart';
 import '../data/services/chat_history_service.dart';
 import '../data/services/custom_skills_service.dart';
 import '../data/services/device_service.dart';
@@ -63,6 +64,12 @@ final proactiveServiceProvider = Provider<ProactiveService>(
 );
 final agentServiceProvider = Provider<AgentService>(
   (ref) => AgentService(ref.watch(appDatabaseProvider)),
+);
+final backupServiceProvider = Provider<BackupService>(
+  (ref) => BackupService(
+    ref.watch(appDatabaseProvider),
+    ref.watch(authServiceProvider),
+  ),
 );
 final agentOrchestratorProvider = Provider<AgentOrchestrator>(
   (ref) => AgentOrchestrator(

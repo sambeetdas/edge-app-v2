@@ -5,6 +5,7 @@ import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:go_router/go_router.dart';
 
 import '../../core/utils/formatters.dart';
 import '../../core/widgets/structured_response_card.dart';
@@ -211,6 +212,86 @@ class _DocumentQaScreenState extends ConsumerState<DocumentQaScreen> {
     }
   }
 
+  void _showCitationSheet(KnowledgeChunkMatch match) {
+    showModalBottomSheet<void>(
+      context: context,
+      isScrollControlled: true,
+      builder: (ctx) => SafeArea(
+        child: Padding(
+          padding: const EdgeInsets.all(20),
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Row(
+                children: [
+                  Icon(
+                    Icons.article_outlined,
+                    color: Theme.of(ctx).colorScheme.primary,
+                  ),
+                  const SizedBox(width: 8),
+                  Expanded(
+                    child: Text(
+                      match.citationLabel,
+                      style: Theme.of(ctx).textTheme.titleMedium?.copyWith(
+                            fontWeight: FontWeight.w700,
+                          ),
+                    ),
+                  ),
+                  IconButton(
+                    icon: const Icon(Icons.close_rounded),
+                    onPressed: () => Navigator.pop(ctx),
+                  ),
+                ],
+              ),
+              const Divider(),
+              ConstrainedBox(
+                constraints: BoxConstraints(
+                  maxHeight: MediaQuery.of(ctx).size.height * 0.5,
+                ),
+                child: SingleChildScrollView(
+                  child: SelectableText(
+                    match.content,
+                    style: Theme.of(ctx)
+                        .textTheme
+                        .bodyMedium
+                        ?.copyWith(height: 1.5),
+                  ),
+                ),
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+
+  Future<void> _continueInChat() async {
+    final history = ref.read(chatHistoryServiceProvider);
+    final q = _questionCtrl.text.trim();
+    final session = await history.createSession(
+      title: q.isNotEmpty
+          ? 'Doc: ${q.length > 32 ? '${q.substring(0, 32)}…' : q}'
+          : 'Knowledge Follow-up',
+    );
+    final excerptSummary = _citations
+        .take(2)
+        .map((c) => '[${c.citationLabel}] ${c.content}')
+        .join('\n\n');
+    await history.addMessage(
+      sessionId: session.id,
+      role: 'user',
+      content: 'Based on my indexed documents:\n$excerptSummary\n\nQuestion: $q',
+    );
+    await history.addMessage(
+      sessionId: session.id,
+      role: 'assistant',
+      content: _answer,
+    );
+    if (!mounted) return;
+    context.push('/chat/${session.id}');
+  }
+
   @override
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
@@ -327,39 +408,46 @@ class _DocumentQaScreenState extends ConsumerState<DocumentQaScreen> {
               title: 'Knowledge Answer',
               icon: Icons.auto_awesome_outlined,
               text: _answer,
-              footer: _citations.isEmpty
-                  ? null
-                  : Column(
-                      crossAxisAlignment: CrossAxisAlignment.start,
-                      children: [
-                        Text(
-                          'Sources',
-                          style: theme.textTheme.labelMedium?.copyWith(
-                            fontWeight: FontWeight.w700,
-                            letterSpacing: 0.6,
-                            color: theme.colorScheme.primary,
-                          ),
-                        ),
-                        const SizedBox(height: 8),
-                        Wrap(
-                          spacing: 8,
-                          runSpacing: 6,
-                          children: _citations
-                              .map(
-                                (c) => Chip(
-                                  avatar: Icon(
-                                    Icons.article_outlined,
-                                    size: 16,
-                                    color: theme.colorScheme.primary,
-                                  ),
-                                  label: Text(c.citationLabel),
-                                  visualDensity: VisualDensity.compact,
-                                ),
-                              )
-                              .toList(),
-                        ),
-                      ],
+              footer: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  if (_citations.isNotEmpty) ...[
+                    Text(
+                      'Sources (tap to inspect excerpt)',
+                      style: theme.textTheme.labelMedium?.copyWith(
+                        fontWeight: FontWeight.w700,
+                        letterSpacing: 0.6,
+                        color: theme.colorScheme.primary,
+                      ),
                     ),
+                    const SizedBox(height: 8),
+                    Wrap(
+                      spacing: 8,
+                      runSpacing: 6,
+                      children: _citations
+                          .map(
+                            (c) => ActionChip(
+                              avatar: Icon(
+                                Icons.article_outlined,
+                                size: 16,
+                                color: theme.colorScheme.primary,
+                              ),
+                              label: Text(c.citationLabel),
+                              visualDensity: VisualDensity.compact,
+                              onPressed: () => _showCitationSheet(c),
+                            ),
+                          )
+                          .toList(),
+                    ),
+                    const SizedBox(height: 12),
+                  ],
+                  FilledButton.tonalIcon(
+                    onPressed: _isAsking ? null : _continueInChat,
+                    icon: const Icon(Icons.forum_outlined, size: 18),
+                    label: const Text('Continue in Chat'),
+                  ),
+                ],
+              ),
             ),
           ],
         ],

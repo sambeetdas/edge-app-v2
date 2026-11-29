@@ -1,4 +1,8 @@
+import 'dart:io';
+
+import 'package:file_picker/file_picker.dart';
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 import 'package:url_launcher/url_launcher.dart';
@@ -22,6 +26,9 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
   bool _appLockEnabled = false;
   bool _deviceLockSupported = false;
   bool _savingProfile = false;
+  bool _backupBusy = false;
+
+  static const _deviceChannel = MethodChannel('com.edgedai.app/device');
 
   @override
   void initState() {
@@ -123,6 +130,79 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
     context.go('/loading');
   }
 
+  Future<void> _exportBackup() async {
+    if (_backupBusy) return;
+    setState(() => _backupBusy = true);
+    try {
+      final result = await ref.read(backupServiceProvider).exportBackup();
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: Text(
+            'Backup saved (${result.recordCount} items) to ${result.path}',
+          ),
+          duration: const Duration(seconds: 5),
+        ),
+      );
+    } catch (e) {
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(content: Text('Backup export failed: $e')),
+      );
+    } finally {
+      if (mounted) setState(() => _backupBusy = false);
+    }
+  }
+
+  Future<void> _importBackup() async {
+    if (_backupBusy) return;
+    setState(() => _backupBusy = true);
+    try {
+      String? jsonString;
+      if (Platform.isAndroid) {
+        final picked =
+            await _deviceChannel.invokeMapMethod<String, dynamic>('pickDocument');
+        if (picked == null) return;
+        final tempPath = picked['path'] as String?;
+        if (tempPath == null || tempPath.isEmpty) return;
+        final file = File(tempPath);
+        try {
+          jsonString = await file.readAsString();
+        } finally {
+          if (await file.exists()) {
+            await file.delete();
+          }
+        }
+      } else {
+        final files = await FilePicker.pickFiles(
+          type: FileType.custom,
+          allowedExtensions: ['json'],
+        );
+        if (files.isEmpty) return;
+        final path = files.first.path;
+        if (path == null) return;
+        jsonString = await File(path).readAsString();
+      }
+
+      final restoredCount =
+          await ref.read(backupServiceProvider).importBackupJson(jsonString);
+      await _loadSettings();
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: Text('Restored $restoredCount records locally.'),
+        ),
+      );
+    } catch (e) {
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(content: Text('Backup import failed: $e')),
+      );
+    } finally {
+      if (mounted) setState(() => _backupBusy = false);
+    }
+  }
+
   @override
   Widget build(BuildContext context) {
     final modelAsync = ref.watch(downloadedModelProvider);
@@ -164,6 +244,37 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
                           'Download an on-device model to unlock Chats, Knowledge, Scan, and Agents.',
                           style: theme.textTheme.bodySmall?.copyWith(
                             color: theme.colorScheme.onSurfaceVariant,
+                          ),
+                        ),
+                        const SizedBox(height: 12),
+                        Container(
+                          padding: const EdgeInsets.all(12),
+                          decoration: BoxDecoration(
+                            color: theme.colorScheme.surfaceContainerHighest
+                                .withValues(alpha: 0.45),
+                            borderRadius: BorderRadius.circular(12),
+                          ),
+                          child: Column(
+                            crossAxisAlignment: CrossAxisAlignment.start,
+                            children: [
+                              Text(
+                                'Why 100% Offline?',
+                                style: theme.textTheme.labelLarge?.copyWith(
+                                  fontWeight: FontWeight.w700,
+                                  color: theme.colorScheme.primary,
+                                ),
+                              ),
+                              const SizedBox(height: 6),
+                              Text(
+                                '• Private by design — chats, docs, and scans never leave your phone.\n'
+                                '• Works anywhere — flights, commutes, or zero-signal zones.\n'
+                                '• No accounts, no cloud fees, and no tracking.',
+                                style: theme.textTheme.bodySmall?.copyWith(
+                                  height: 1.45,
+                                  color: theme.colorScheme.onSurfaceVariant,
+                                ),
+                              ),
+                            ],
                           ),
                         ),
                         const SizedBox(height: 14),
@@ -363,6 +474,51 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
                     onPressed: _savingProfile ? null : _saveProfile,
                     icon: const Icon(Icons.save_outlined),
                     label: Text(_savingProfile ? 'Saving…' : 'Save Profile'),
+                  ),
+                ],
+              ),
+            ),
+          ),
+          const SizedBox(height: 24),
+          Text(
+            'Local Backup & Restore',
+            style: theme.textTheme.titleSmall?.copyWith(
+              fontWeight: FontWeight.w700,
+              color: theme.colorScheme.primary,
+            ),
+          ),
+          const SizedBox(height: 8),
+          Card(
+            child: Padding(
+              padding: const EdgeInsets.all(16),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Text(
+                    'Export or restore your chats, knowledge docs, agents, reminders, and profile as an offline JSON file.',
+                    style: theme.textTheme.bodySmall?.copyWith(
+                      color: theme.colorScheme.onSurfaceVariant,
+                    ),
+                  ),
+                  const SizedBox(height: 14),
+                  Row(
+                    children: [
+                      Expanded(
+                        child: FilledButton.tonalIcon(
+                          onPressed: _backupBusy ? null : _exportBackup,
+                          icon: const Icon(Icons.upload_file_rounded),
+                          label: Text(_backupBusy ? 'Working…' : 'Export JSON'),
+                        ),
+                      ),
+                      const SizedBox(width: 10),
+                      Expanded(
+                        child: OutlinedButton.icon(
+                          onPressed: _backupBusy ? null : _importBackup,
+                          icon: const Icon(Icons.download_for_offline_outlined),
+                          label: const Text('Import JSON'),
+                        ),
+                      ),
+                    ],
                   ),
                 ],
               ),

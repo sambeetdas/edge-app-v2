@@ -2,10 +2,12 @@ import 'dart:io';
 
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:go_router/go_router.dart';
 import 'package:image_picker/image_picker.dart';
 
 import '../../core/utils/formatters.dart';
 import '../../core/widgets/structured_response_card.dart';
+import '../../data/services/agent_service.dart';
 import '../../providers/app_providers.dart';
 import '../../providers/model_loader_helper.dart';
 
@@ -115,6 +117,89 @@ class _ImageQaScreenState extends ConsumerState<ImageQaScreen> {
     }
   }
 
+  Future<void> _continueInChat() async {
+    final history = ref.read(chatHistoryServiceProvider);
+    final q = _questionCtrl.text.trim();
+    final session = await history.createSession(
+      title: q.isNotEmpty
+          ? 'Scan: ${q.length > 32 ? '${q.substring(0, 32)}…' : q}'
+          : 'Scan Follow-up',
+    );
+    final ocr = (_ocrText ?? '').trim();
+    final clippedOcr = ocr.length > 1600 ? '${ocr.substring(0, 1600)}…' : ocr;
+    await history.addMessage(
+      sessionId: session.id,
+      role: 'user',
+      content: 'Scanned image text (OCR):\n$clippedOcr\n\nQuestion: $q',
+    );
+    await history.addMessage(
+      sessionId: session.id,
+      role: 'assistant',
+      content: _answer,
+    );
+    if (!mounted) return;
+    context.push('/chat/${session.id}');
+  }
+
+  Future<void> _sendScanToAgent() async {
+    final ocr = (_ocrText ?? '').trim();
+    if (ocr.isEmpty) return;
+    final custom = await ref.read(agentServiceProvider).getCustomAgents();
+    if (!mounted) return;
+    final preferredIds = [
+      'card_to_email',
+      'contact_saver',
+      'calendar_event',
+      'code_explainer',
+      'action_reminder',
+      'scheduled_email',
+      'scheduled_whatsapp',
+      'summarizer',
+    ];
+    final ordered = <AgentDefinition>[
+      for (final id in preferredIds)
+        ...AgentService.builtInAgents.where((a) => a.id == id),
+      ...custom,
+    ];
+    final picked = await showModalBottomSheet<AgentDefinition>(
+      context: context,
+      builder: (ctx) => SafeArea(
+        child: ListView(
+          shrinkWrap: true,
+          padding: const EdgeInsets.symmetric(vertical: 12),
+          children: [
+            Padding(
+              padding: const EdgeInsets.fromLTRB(16, 4, 16, 10),
+              child: Text(
+                'Send Scanned Text to Agent',
+                style: Theme.of(ctx).textTheme.titleMedium?.copyWith(
+                      fontWeight: FontWeight.w700,
+                    ),
+              ),
+            ),
+            for (final agent in ordered)
+              ListTile(
+                leading: Text(agent.icon, style: const TextStyle(fontSize: 22)),
+                title: Text(agent.name),
+                subtitle: Text(
+                  agent.description,
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                ),
+                onTap: () => Navigator.pop(ctx, agent),
+              ),
+          ],
+        ),
+      ),
+    );
+    if (picked == null || !mounted) return;
+    final clipped = ocr.length > 2000 ? '${ocr.substring(0, 2000)}…' : ocr;
+    context.push(
+      '/agents/run/${picked.id}',
+      extra: {'initialInput': clipped},
+    );
+  }
+
   @override
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
@@ -216,6 +301,12 @@ class _ImageQaScreenState extends ConsumerState<ImageQaScreen> {
                       _ask();
                     },
                   ),
+                if (_ocrText!.isNotEmpty)
+                  ActionChip(
+                    avatar: const Icon(Icons.smart_toy_outlined, size: 16),
+                    label: const Text('Run Agent on Scan'),
+                    onPressed: _sendScanToAgent,
+                  ),
               ],
             ),
           ],
@@ -244,6 +335,23 @@ class _ImageQaScreenState extends ConsumerState<ImageQaScreen> {
               title: 'Scan Result',
               icon: Icons.document_scanner_outlined,
               text: _answer,
+              footer: Wrap(
+                spacing: 8,
+                runSpacing: 8,
+                children: [
+                  FilledButton.tonalIcon(
+                    onPressed: _isAsking ? null : _continueInChat,
+                    icon: const Icon(Icons.forum_outlined, size: 18),
+                    label: const Text('Continue in Chat'),
+                  ),
+                  if (_ocrText != null && _ocrText!.isNotEmpty)
+                    OutlinedButton.icon(
+                      onPressed: _isAsking ? null : _sendScanToAgent,
+                      icon: const Icon(Icons.smart_toy_outlined, size: 18),
+                      label: const Text('Send to Agent'),
+                    ),
+                ],
+              ),
             ),
           ],
         ],

@@ -50,9 +50,15 @@ GoRouter createAppRouter({String initialLocation = '/loading'}) => GoRouter(
     ),
     GoRoute(
       path: '/agents/run/:agentId',
-      builder: (_, state) => AgentRunScreen(
-        agentId: state.pathParameters['agentId']!,
-      ),
+      builder: (_, state) {
+        final extra = state.extra as Map<String, dynamic>?;
+        return AgentRunScreen(
+          agentId: state.pathParameters['agentId']!,
+          initialInput: extra?['initialInput'] as String?,
+          initialAttachKnowledge:
+              (extra?['attachKnowledge'] as bool?) ?? false,
+        );
+      },
     ),
     GoRoute(
       path: '/agents/create',

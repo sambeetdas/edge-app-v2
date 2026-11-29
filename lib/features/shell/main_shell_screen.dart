@@ -75,6 +75,39 @@ class _MainShellScreenState extends ConsumerState<MainShellScreen> {
     ];
 
     final safeIndex = _selectedIndex.clamp(0, tabs.length - 1);
+    final isWide = MediaQuery.sizeOf(context).width >= 700;
+
+    if (isWide && tabs.length > 1) {
+      return Scaffold(
+        body: Row(
+          children: [
+            NavigationRail(
+              selectedIndex: safeIndex,
+              labelType: NavigationRailLabelType.all,
+              onDestinationSelected: (idx) {
+                setState(() => _selectedIndex = idx);
+              },
+              destinations: tabs
+                  .map(
+                    (t) => NavigationRailDestination(
+                      icon: Icon(t.icon),
+                      selectedIcon: Icon(t.selectedIcon),
+                      label: Text(t.label),
+                    ),
+                  )
+                  .toList(),
+            ),
+            const VerticalDivider(width: 1),
+            Expanded(
+              child: IndexedStack(
+                index: safeIndex,
+                children: tabs.map((t) => t.page).toList(),
+              ),
+            ),
+          ],
+        ),
+      );
+    }
 
     return Scaffold(
       body: IndexedStack(

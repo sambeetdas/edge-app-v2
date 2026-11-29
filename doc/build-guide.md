@@ -19,11 +19,11 @@ Before writing code, it helps to understand **why** this stack works cleanly tog
 | **Local LLM Inference** | `llama_flutter_android` | Wraps `llama.cpp` for Android so quantized `.gguf` models (`Qwen3.5`, `Phi-4-mini`, `Gemma 3n`) run 100% on-device with token streaming. Wrapped behind `ChatEngine` with a `Future` mutex so two prompts never collide in native memory. |
 | **State & DI** | `flutter_riverpod` | Compile-safe providers (`chatEngineProvider`, `modelManagerProvider`, `knowledgeServiceProvider`) make it easy to share singletons and refresh UI state when a model finishes downloading. |
 | **Navigation** | `go_router` | Clean declarative routes (`/loading`, `/home`, `/proactive`, `/models/download/:tierId`) with startup device-unlock gating. |
-| **Local Database** | `sqflite` (`edge_chat.db` v3) | Zero-config embedded SQLite for chats, custom skills, indexed RAG chunks, and scheduled reminders. We create tables in **both** `onUpgrade` and `onOpen` (`CREATE TABLE IF NOT EXISTS`) so schema upgrades never crash existing installs. |
+| **Local Database** | `sqflite` (`edge_chat.db` v4) | Zero-config embedded SQLite for chats, custom agents/skills, A2A run logs, indexed RAG chunks, and scheduled reminders, plus offline JSON export/import (`BackupService`). We create tables in **both** `onUpgrade` and `onOpen` (`CREATE TABLE IF NOT EXISTS`) so schema upgrades never crash existing installs. |
 | **Device Auth & Profile** | `local_auth` + `flutter_secure_storage` | Uses the phone's native fingerprint, face unlock, or device PIN (`FlutterFragmentActivity` + `USE_BIOMETRIC`) instead of a custom login wall, and encrypts App Lock preference + optional local Profile (`Name`, `Phone`, `Email`) on-device. |
 | **Model Downloads** | `dio` + `wakelock_plus` | Supports HTTP `Range` headers so large 0.5–5.3 GB `.gguf` files resume from `.part` files if interrupted. `WakelockPlus` keeps the CPU/screen awake while downloading, and `ModelDownloadScreen` auto-resumes when the app returns to foreground (`AppLifecycleState.resumed`). |
 | **Offline Voice Mode** | `speech_to_text` (`onDevice: true`) + `flutter_tts` | **Crucial native reason**: Adding a separate `whisper.cpp` Flutter plugin alongside `llama_flutter_android` can cause duplicate `libggml.so` native symbol collisions and bloat the APK. Android's built-in offline `SpeechRecognizer` + `flutter_tts` keeps the APK small and avoids `.so` conflicts. |
-| **Offline OCR** | `google_mlkit_text_recognition` | Runs ML Kit's bundled on-device Latin OCR model (`TextRecognitionScript.latin`) in ~200 ms with zero network calls, then feeds the extracted text into `Qwen3.5` for receipt/document Q&A. (Optional Chinese/Devanagari/Japanese/Korean classes are excluded from bundling and silenced in `proguard-rules.pro`.) |
+| **Offline OCR** | `google_mlkit_text_recognition` (5 scripts) | Runs ML Kit's bundled on-device OCR across Latin, Devanagari, Chinese, Japanese, and Korean with zero network calls, feeding extracted text from documents, visiting cards, notes, or receipts into `ChatEngine` and Agents. |
 | **Document Parsing** | `syncfusion_flutter_pdf` + `archive` + `xml` | Pure Dart packages: `syncfusion_flutter_pdf` extracts text from PDFs, and `archive` + `xml` unzips `.docx` and reads `word/document.xml`. |
 | **Android File Picking** | Native `ACTION_OPEN_DOCUMENT` -> temp cache file | Passing large PDF bytes over Flutter's `MethodChannel` hits Android's **1 MB Binder limit** (`TransactionTooLargeException`). Streaming the URI to `cacheDir` and returning the file path avoids that crash completely. |
 | **Proactive Assistant** | `workmanager` + `flutter_local_notifications` | Schedules offline reminders and 24-hour background briefings without Firebase/FCM. Requires `compileSdk = 37` and Java 8+ core library desugaring. |
@@ -86,10 +86,14 @@ Before writing code, it helps to understand **why** this stack works cleanly tog
          targetCompatibility = JavaVersion.VERSION_17
      }
      ```
-   - Add the desugaring dependency at the bottom:
+   - Add the desugaring and multi-script ML Kit dependencies at the bottom:
      ```kotlin
      dependencies {
          coreLibraryDesugaring("com.android.tools:desugar_jdk_libs:2.1.5")
+         implementation("com.google.mlkit:text-recognition-devanagari:16.0.1")
+         implementation("com.google.mlkit:text-recognition-chinese:16.0.1")
+         implementation("com.google.mlkit:text-recognition-japanese:16.0.1")
+         implementation("com.google.mlkit:text-recognition-korean:16.0.1")
      }
      ```
 2. **`android/app/proguard-rules.pro`**:
@@ -115,6 +119,7 @@ Before writing code, it helps to understand **why** this stack works cleanly tog
      - `getAvailableStorageBytes` (`StatFs.availableBytes`)
      - `requestNotificationPermission` (`POST_NOTIFICATIONS` on Android 13+)
      - `pickDocument`: opens `Intent.ACTION_OPEN_DOCUMENT` with `FLAG_GRANT_READ_URI_PERMISSION`, falls back across `openInputStream` / `openAssetFileDescriptor` / `openTypedAssetFileDescriptor`, infers missing extensions from MIME type, streams up to 10 MB to `File.createTempFile(..., cacheDir)`, and returns `{"name": name, "path": filePath}`.
+     - `insertCalendarEvent` & `insertContact`: open Android's native `Intent.ACTION_INSERT` for `CalendarContract.Events` and `ContactsContract.Contacts` pre-filled with zero extra permissions.
 
 ---
 
@@ -167,10 +172,10 @@ Create a singleton `AppDatabase` managing `edge_chat.db` at `version: 4` with 10
 
 ---
 
-### Step 8 — Offline Scan & Receipt OCR (`vision_engine.dart` + `image_qa_screen.dart`)
+### Step 8 — Offline Multi-Script Scan & Image OCR (`vision_engine.dart` + `image_qa_screen.dart`)
 1. Pick or capture an image via `image_picker` (`maxWidth: 1600`, `imageQuality: 85`).
-2. Run `TextRecognizer(script: TextRecognitionScript.latin).processImage(InputImage.fromFilePath(file.path))` inside a `try/finally` that always calls `recognizer.close()`.
-3. Show the detected character count + 3 quick-action chips (*"Extract total, date, and merchant"*, *"List all items and prices"*, *"Summarize this text"*) and stream structured `SUMMARY:` / `DETAILS:` results into `StructuredResponseCard`.
+2. Run `TextRecognizer` for `latin` plus `devanagiri`, `chinese`, `japanese`, and `korean` inside `try/finally` blocks, merging unique non-ASCII lines cleanly.
+3. Show the detected character count, quick-action chips (*"Summarize this text"*, *"Extract key points & dates"*, *"Extract all text cleanly"*, *"Run Agent on Scan"*), and stream structured `SUMMARY:` / `DETAILS:` results with **Continue in Chat** and **Send to Agent**.
 
 ---
 

@@ -29,7 +29,9 @@ class _ChatScreenState extends ConsumerState<ChatScreen> {
   bool _isLoading = true;
   bool _isGenerating = false;
   bool _voiceReplyEnabled = false;
+  bool _handsFreeLoop = false;
   bool _isListening = false;
+  double? _tokensPerSec;
   String? _loadError;
   Timer? _thinkingTimer;
   Timer? _timeoutTimer;
@@ -189,8 +191,12 @@ class _ChatScreenState extends ConsumerState<ChatScreen> {
     final deviceCtx = asksAboutDevice
         ? '\n${await ref.read(deviceServiceProvider).buildDeviceContextString()}'
         : '';
+    final profile = await ref.read(authServiceProvider).getProfile();
+    final nameCtx = profile.name.isNotEmpty
+        ? ' The user\'s name is ${profile.name}.'
+        : '';
     final systemPrompt =
-        'You are Edged, a helpful, private, offline AI assistant. '
+        'You are Edged, a helpful, private, offline AI assistant.$nameCtx '
         'Answer the user\'s request directly, concisely, and accurately.$deviceCtx';
 
     final request = ChatRequest(
@@ -222,12 +228,15 @@ class _ChatScreenState extends ConsumerState<ChatScreen> {
 
     final sb = StringBuffer();
     final speechBuffer = StringBuffer();
-    int lastUiMs = DateTime.now().millisecondsSinceEpoch;
+    int tokenCount = 0;
+    final startMs = DateTime.now().millisecondsSinceEpoch;
+    int lastUiMs = startMs;
 
     try {
       await for (final token
           in ref.read(chatEngineProvider).generateStream(request)) {
         sb.write(token);
+        tokenCount++;
         if (_voiceReplyEnabled) {
           speechBuffer.write(token);
           final pending = Formatters.stripMarkdown(speechBuffer.toString());
@@ -242,8 +251,14 @@ class _ChatScreenState extends ConsumerState<ChatScreen> {
         final nowMs = DateTime.now().millisecondsSinceEpoch;
         if (nowMs - lastUiMs >= 80) {
           lastUiMs = nowMs;
+          final elapsedSec = (nowMs - startMs) / 1000.0;
           if (mounted) {
-            setState(() => streamingBubble.content = sb.toString());
+            setState(() {
+              streamingBubble.content = sb.toString();
+              if (elapsedSec > 0.2) {
+                _tokensPerSec = tokenCount / elapsedSec;
+              }
+            });
             _scrollToBottom();
           }
         }
@@ -252,11 +267,13 @@ class _ChatScreenState extends ConsumerState<ChatScreen> {
       if (_voiceReplyEnabled && speechBuffer.isNotEmpty) {
         final tail = Formatters.stripMarkdown(speechBuffer.toString());
         if (tail.isNotEmpty) {
-          unawaited(ref.read(voiceServiceProvider).speak(tail));
+          await ref.read(voiceServiceProvider).speak(tail);
         }
       }
 
       final finalContent = sb.toString().trim();
+      final totalElapsedSec =
+          (DateTime.now().millisecondsSinceEpoch - startMs) / 1000.0;
       String? savedId;
       if (finalContent.isNotEmpty) {
         final saved = await history.addMessage(
@@ -277,7 +294,16 @@ class _ChatScreenState extends ConsumerState<ChatScreen> {
               : finalContent;
           streamingBubble.isStreaming = false;
           _isGenerating = false;
+          if (totalElapsedSec > 0.1 && tokenCount > 0) {
+            _tokensPerSec = tokenCount / totalElapsedSec;
+          }
         });
+        if (_voiceReplyEnabled &&
+            _handsFreeLoop &&
+            finalContent.isNotEmpty &&
+            !timedOut) {
+          unawaited(_toggleListening());
+        }
       }
     } catch (e) {
       if (mounted) {
@@ -347,6 +373,35 @@ class _ChatScreenState extends ConsumerState<ChatScreen> {
       appBar: AppBar(
         title: Text(_title),
         actions: [
+          if (_tokensPerSec != null)
+            Center(
+              child: Padding(
+                padding: const EdgeInsets.only(right: 4),
+                child: Text(
+                  '${_tokensPerSec!.toStringAsFixed(1)} t/s',
+                  style: Theme.of(context).textTheme.labelSmall?.copyWith(
+                        color: Theme.of(context).colorScheme.primary,
+                        fontWeight: FontWeight.w600,
+                      ),
+                ),
+              ),
+            ),
+          if (_voiceReplyEnabled)
+            IconButton(
+              tooltip: _handsFreeLoop
+                  ? 'Hands-free loop ON (auto-listen after reply)'
+                  : 'Enable hands-free voice loop',
+              icon: Icon(
+                _handsFreeLoop
+                    ? Icons.all_inclusive_rounded
+                    : Icons.hearing_outlined,
+                color: _handsFreeLoop
+                    ? Theme.of(context).colorScheme.primary
+                    : null,
+              ),
+              onPressed: () =>
+                  setState(() => _handsFreeLoop = !_handsFreeLoop),
+            ),
           IconButton(
             tooltip: _voiceReplyEnabled ? 'Mute voice replies' : 'Speak replies offline',
             icon: Icon(
@@ -359,7 +414,10 @@ class _ChatScreenState extends ConsumerState<ChatScreen> {
               if (!next) {
                 ref.read(voiceServiceProvider).stopSpeaking();
               }
-              setState(() => _voiceReplyEnabled = next);
+              setState(() {
+                _voiceReplyEnabled = next;
+                if (!next) _handsFreeLoop = false;
+              });
             },
           ),
         ],

@@ -9,6 +9,8 @@ import android.content.pm.PackageManager
 import android.net.Uri
 import android.os.Build
 import android.os.StatFs
+import android.provider.CalendarContract
+import android.provider.ContactsContract
 import android.provider.OpenableColumns
 import io.flutter.embedding.android.FlutterFragmentActivity
 import io.flutter.embedding.engine.FlutterEngine
@@ -60,6 +62,69 @@ class MainActivity : FlutterFragmentActivity() {
                             type = "*/*"
                         }
                         startActivityForResult(intent, pickDocRequestCode)
+                    }
+                    "insertCalendarEvent" -> {
+                        try {
+                            val title = call.argument<String>("title") ?: "Edged Event"
+                            val description = call.argument<String>("description") ?: ""
+                            val location = call.argument<String>("location") ?: ""
+                            val beginMillis = (call.argument<Number>("beginTimeMillis"))?.toLong()
+                            val endMillis = (call.argument<Number>("endTimeMillis"))?.toLong()
+
+                            val intent = Intent(Intent.ACTION_INSERT).apply {
+                                data = CalendarContract.Events.CONTENT_URI
+                                putExtra(CalendarContract.Events.TITLE, title)
+                                if (description.isNotBlank()) {
+                                    putExtra(CalendarContract.Events.DESCRIPTION, description)
+                                }
+                                if (location.isNotBlank()) {
+                                    putExtra(CalendarContract.Events.EVENT_LOCATION, location)
+                                }
+                                if (beginMillis != null && beginMillis > 0L) {
+                                    putExtra(CalendarContract.EXTRA_EVENT_BEGIN_TIME, beginMillis)
+                                    putExtra(
+                                        CalendarContract.EXTRA_EVENT_END_TIME,
+                                        endMillis ?: (beginMillis + 60 * 60 * 1000L),
+                                    )
+                                }
+                            }
+                            startActivity(intent)
+                            result.success(true)
+                        } catch (e: Exception) {
+                            result.error("calendar_intent_error", e.message, null)
+                        }
+                    }
+                    "insertContact" -> {
+                        try {
+                            val name = call.argument<String>("name") ?: ""
+                            val phone = call.argument<String>("phone") ?: ""
+                            val email = call.argument<String>("email") ?: ""
+                            val company = call.argument<String>("company") ?: ""
+                            val notes = call.argument<String>("notes") ?: ""
+
+                            val intent = Intent(Intent.ACTION_INSERT).apply {
+                                type = ContactsContract.Contacts.CONTENT_TYPE
+                                if (name.isNotBlank()) {
+                                    putExtra(ContactsContract.Intents.Insert.NAME, name)
+                                }
+                                if (phone.isNotBlank()) {
+                                    putExtra(ContactsContract.Intents.Insert.PHONE, phone)
+                                }
+                                if (email.isNotBlank()) {
+                                    putExtra(ContactsContract.Intents.Insert.EMAIL, email)
+                                }
+                                if (company.isNotBlank()) {
+                                    putExtra(ContactsContract.Intents.Insert.COMPANY, company)
+                                }
+                                if (notes.isNotBlank()) {
+                                    putExtra(ContactsContract.Intents.Insert.NOTES, notes)
+                                }
+                            }
+                            startActivity(intent)
+                            result.success(true)
+                        } catch (e: Exception) {
+                            result.error("contact_intent_error", e.message, null)
+                        }
                     }
                     else -> result.notImplemented()
                 }

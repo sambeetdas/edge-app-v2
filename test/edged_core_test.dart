@@ -31,16 +31,19 @@ void main() {
   });
 
   test('Built-in skills and countries match specification counts', () {
-    expect(SkillsEngine.builtInSkills.length, 6);
+    expect(SkillsEngine.builtInSkills.length, 4);
     expect(AuthService.allCountries.length, 25);
   });
 
   test('AgentService folds built-in skills and automation agents together', () {
-    expect(AgentService.builtInAgents.length, 12);
+    expect(AgentService.builtInAgents.length, 11);
     expect(AgentService.getBuiltInById('scheduled_email')?.hasTool(AgentTool.email), isTrue);
     expect(AgentService.getBuiltInById('scheduled_whatsapp')?.hasTool(AgentTool.whatsapp), isTrue);
-    expect(AgentService.getBuiltInById('rag_researcher')?.hasTool(AgentTool.rag), isTrue);
-    expect(AgentService.getBuiltInById('ocr_extractor')?.hasTool(AgentTool.ocr), isTrue);
+    expect(AgentService.getBuiltInById('calendar_event')?.hasTool(AgentTool.calendar), isTrue);
+    expect(AgentService.getBuiltInById('contact_saver')?.hasTool(AgentTool.contact), isTrue);
+    expect(AgentService.getBuiltInById('card_to_email')?.hasTool(AgentTool.ocr), isTrue);
+    expect(AgentService.getBuiltInById('card_to_email')?.hasTool(AgentTool.email), isTrue);
+    expect(AgentService.getBuiltInById('code_explainer')?.hasTool(AgentTool.ocr), isTrue);
     expect(AgentService.getBuiltInById('summarizer'), isNotNull);
 
     final encoded = AgentTool.encodeList([AgentTool.rag, AgentTool.email]);

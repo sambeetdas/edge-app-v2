@@ -31,42 +31,28 @@ class SkillsEngine {
     SkillDefinition(
       id: 'code_explainer',
       name: 'Code Explainer',
-      description: 'Explain code in simple terms',
+      description: 'Snap a photo or paste code to explain it simply',
       icon: '💻',
       category: 'Development',
-      inputPlaceholder: 'Paste the code you want explained...',
+      inputPlaceholder:
+          'Take a photo of code, or paste code / ask a specific question about it...',
       systemPrompt:
-          'You are a patient programming teacher. Explain the provided code in simple, clear language that a beginner could understand. Break down each important part, explain what it does and why.',
+          'You are a patient programming teacher. Explain the provided code '
+          '(whether pasted or extracted via OCR from a photo/screenshot—silently infer minor OCR typos or spacing glitches) '
+          'in simple, clear language. Summarize what it does overall, then break down each important part step by step.',
     ),
     SkillDefinition(
       id: 'writing_assistant',
-      name: 'Writing Assistant',
-      description: 'Improve and polish your writing',
+      name: 'Writing & Grammar',
+      description: 'Fix grammar, spelling, clarity, and tone in one pass',
       icon: '✏️',
       category: 'Writing',
-      inputPlaceholder: 'Paste your text to improve...',
+      inputPlaceholder: 'Paste your text to polish and fix grammar...',
       systemPrompt:
-          'You are a professional writing assistant. Improve the provided text by enhancing clarity, flow, grammar, and style while preserving the original meaning and voice.',
-    ),
-    SkillDefinition(
-      id: 'grammar_fixer',
-      name: 'Grammar Fixer',
-      description: 'Fix grammar and spelling errors',
-      icon: '✅',
-      category: 'Writing',
-      inputPlaceholder: 'Paste text with errors to fix...',
-      systemPrompt:
-          'You are a grammar and spelling expert. Fix all grammatical errors, spelling mistakes, and punctuation issues in the provided text. Provide the corrected version, then list each correction.',
-    ),
-    SkillDefinition(
-      id: 'brainstorm',
-      name: 'Brainstorm Helper',
-      description: 'Generate creative ideas on any topic',
-      icon: '💡',
-      category: 'Creative',
-      inputPlaceholder: 'What topic do you want to brainstorm about?',
-      systemPrompt:
-          'You are a creative brainstorming partner. Generate diverse, innovative ideas related to the given topic. Provide at least 8-10 ideas ranging from practical to creative.',
+          'You are a professional editor and grammar expert. Fix all grammar, '
+          'spelling, and punctuation errors while improving clarity, flow, and '
+          'tone without changing the original meaning. Provide the polished text first, '
+          'followed by a brief bullet list of key fixes if helpful.',
     ),
   ];
 

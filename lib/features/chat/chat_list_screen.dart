@@ -14,13 +14,21 @@ class ChatListScreen extends ConsumerStatefulWidget {
 }
 
 class _ChatListScreenState extends ConsumerState<ChatListScreen> {
+  final _searchCtrl = TextEditingController();
   List<ChatSessionEntity> _sessions = [];
+  String _searchQuery = '';
   bool _loading = true;
 
   @override
   void initState() {
     super.initState();
     _loadSessions();
+  }
+
+  @override
+  void dispose() {
+    _searchCtrl.dispose();
+    super.dispose();
   }
 
   Future<void> _loadSessions() async {
@@ -126,15 +134,57 @@ class _ChatListScreenState extends ConsumerState<ChatListScreen> {
                     ),
                   ),
                 )
-              : RefreshIndicator(
-                  onRefresh: _loadSessions,
-                  child: ListView.separated(
-                    padding: const EdgeInsets.all(16),
-                    itemCount: _sessions.length,
-                    separatorBuilder: (_, __) => const SizedBox(height: 10),
-                    itemBuilder: (ctx, i) {
-                      final s = _sessions[i];
-                      return Dismissible(
+              : Column(
+                  children: [
+                    Padding(
+                      padding: const EdgeInsets.fromLTRB(16, 12, 16, 4),
+                      child: TextField(
+                        controller: _searchCtrl,
+                        onChanged: (v) =>
+                            setState(() => _searchQuery = v.trim().toLowerCase()),
+                        decoration: InputDecoration(
+                          hintText: 'Search chats...',
+                          prefixIcon: const Icon(Icons.search_rounded),
+                          suffixIcon: _searchQuery.isNotEmpty
+                              ? IconButton(
+                                  icon: const Icon(Icons.clear_rounded),
+                                  onPressed: () {
+                                    _searchCtrl.clear();
+                                    setState(() => _searchQuery = '');
+                                  },
+                                )
+                              : null,
+                          isDense: true,
+                        ),
+                      ),
+                    ),
+                    Expanded(
+                      child: RefreshIndicator(
+                        onRefresh: _loadSessions,
+                        child: Builder(
+                          builder: (context) {
+                            final filtered = _searchQuery.isEmpty
+                                ? _sessions
+                                : _sessions
+                                    .where(
+                                      (s) => s.title
+                                          .toLowerCase()
+                                          .contains(_searchQuery),
+                                    )
+                                    .toList();
+                            if (filtered.isEmpty) {
+                              return const Center(
+                                child: Text('No matching chats.'),
+                              );
+                            }
+                            return ListView.separated(
+                              padding: const EdgeInsets.all(16),
+                              itemCount: filtered.length,
+                              separatorBuilder: (_, __) =>
+                                  const SizedBox(height: 10),
+                              itemBuilder: (ctx, i) {
+                                final s = filtered[i];
+                                return Dismissible(
                         key: ValueKey(s.id),
                         direction: DismissDirection.endToStart,
                         background: Container(
@@ -187,7 +237,12 @@ class _ChatListScreenState extends ConsumerState<ChatListScreen> {
                         ),
                       );
                     },
-                  ),
+                  );
+                          },
+                        ),
+                      ),
+                    ),
+                  ],
                 ),
       floatingActionButton: FloatingActionButton.extended(
         heroTag: 'fab_new_chat',

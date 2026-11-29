@@ -66,6 +66,8 @@ class AgentOrchestrator {
     File? imageFile,
     String? recipientTarget,
     Duration? scheduleDelay,
+    String? senderName,
+    bool attachKnowledge = false,
   }) async* {
     final runId = await _agentService.createRun(primaryAgent.name);
     final chain = await _buildChain(primaryAgent, handoffAgent);
@@ -82,10 +84,17 @@ class AgentOrchestrator {
         agent: agent,
         input: currentPayload,
         imageFile: i == 0 ? imageFile : null,
+        forceRag: i == 0 && attachKnowledge,
       );
 
+      final signOffHint = (agent.hasTool(AgentTool.email) &&
+              senderName != null &&
+              senderName.trim().isNotEmpty)
+          ? '\nSign the email from ${senderName.trim()}.'
+          : '';
+
       final request = ChatRequest(
-        systemPrompt: agent.systemPrompt,
+        systemPrompt: '${agent.systemPrompt}$signOffHint',
         messages: [ChatMessage(role: ChatRole.user, content: prompt)],
         temperature: 0.35,
         maxTokens: 512,
@@ -114,6 +123,7 @@ class AgentOrchestrator {
       final action = await _executeToolActions(
         agent: agent,
         output: cleanOutput,
+        sourcePrompt: prompt,
         recipientTarget: recipientTarget,
         scheduleDelay: scheduleDelay,
       );
@@ -173,10 +183,11 @@ class AgentOrchestrator {
     required AgentDefinition agent,
     required String input,
     File? imageFile,
+    bool forceRag = false,
   }) async {
     final parts = <String>[];
 
-    if (agent.hasTool(AgentTool.rag)) {
+    if (agent.hasTool(AgentTool.rag) || forceRag) {
       final matches =
           await _knowledgeService.searchChunks(input, topK: 4);
       if (matches.isNotEmpty) {
@@ -184,7 +195,7 @@ class AgentOrchestrator {
             .map((m) => '[${m.citationLabel}]\n${m.content}')
             .join('\n\n---\n\n');
         parts.add('Knowledge Base Excerpts:\n$excerpts');
-      } else {
+      } else if (agent.hasTool(AgentTool.rag)) {
         parts.add('Note: No indexed Knowledge Base documents matched.');
       }
     }
@@ -224,19 +235,30 @@ class AgentOrchestrator {
   Future<({String? label, String? url})> _executeToolActions({
     required AgentDefinition agent,
     required String output,
+    String sourcePrompt = '',
     String? recipientTarget,
     Duration? scheduleDelay,
   }) async {
     final delay = scheduleDelay ?? Duration.zero;
-    final target = (recipientTarget ?? '').trim();
+    var target = (recipientTarget ?? '').trim();
 
     if (agent.hasTool(AgentTool.email)) {
+      if (target.isEmpty) {
+        target = _extractEmailAddress(_extractField(output, 'TO') ?? '') ??
+            _extractEmailAddress(output) ??
+            _extractEmailAddress(sourcePrompt) ??
+            '';
+      }
       final subjectMatch =
           RegExp(r'^SUBJECT:\s*(.+)$', multiLine: true, caseSensitive: false)
               .firstMatch(output);
       final subject =
           subjectMatch?.group(1)?.trim() ?? 'Message from Edged';
       final body = output
+          .replaceFirst(
+            RegExp(r'^TO:.*\n?', multiLine: true, caseSensitive: false),
+            '',
+          )
           .replaceFirst(
             RegExp(r'^SUBJECT:.*\n?', multiLine: true, caseSensitive: false),
             '',
@@ -303,7 +325,86 @@ class AgentOrchestrator {
       return (label: 'Reminder Scheduled', url: null);
     }
 
+    if (agent.hasTool(AgentTool.calendar)) {
+      final title = _extractField(output, 'TITLE') ?? 'Edged Event';
+      final dateRaw = _extractField(output, 'DATE') ?? '';
+      final location = _extractField(output, 'LOCATION') ?? '';
+      final notes = _extractField(output, 'NOTES') ?? output;
+      final parsedDate = _parseDateTimeLoose(dateRaw);
+      final params = <String, String>{
+        'title': title,
+        if (location.isNotEmpty) 'location': location,
+        if (notes.isNotEmpty) 'description': notes,
+        if (parsedDate != null)
+          'begin': parsedDate.millisecondsSinceEpoch.toString(),
+      };
+      final uri = Uri(
+        scheme: 'edged',
+        host: 'calendar',
+        queryParameters: params,
+      ).toString();
+      return (label: 'Add to Calendar', url: uri);
+    }
+
+    if (agent.hasTool(AgentTool.contact)) {
+      final name = _extractField(output, 'NAME') ?? '';
+      final phone = _extractField(output, 'PHONE') ?? '';
+      final email = _extractField(output, 'EMAIL') ?? '';
+      final company = _extractField(output, 'COMPANY') ?? '';
+      final notes = _extractField(output, 'NOTES') ?? '';
+      final params = <String, String>{
+        if (name.isNotEmpty) 'name': name,
+        if (phone.isNotEmpty) 'phone': phone,
+        if (email.isNotEmpty) 'email': email,
+        if (company.isNotEmpty) 'company': company,
+        if (notes.isNotEmpty) 'notes': notes,
+      };
+      final uri = Uri(
+        scheme: 'edged',
+        host: 'contact',
+        queryParameters: params,
+      ).toString();
+      return (label: 'Save to Contacts', url: uri);
+    }
+
     return (label: null, url: null);
+  }
+
+  String? _extractEmailAddress(String text) {
+    if (text.isEmpty) return null;
+    final match = RegExp(
+      r'[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}',
+    ).firstMatch(text);
+    return match?.group(0);
+  }
+
+  String? _extractField(String text, String fieldName) {
+    final match = RegExp(
+      '^$fieldName:\\s*(.*)\$',
+      multiLine: true,
+      caseSensitive: false,
+    ).firstMatch(text);
+    final value = match?.group(1)?.trim();
+    if (value == null || value.isEmpty || value.toLowerCase() == 'blank') {
+      return null;
+    }
+    return value;
+  }
+
+  DateTime? _parseDateTimeLoose(String raw) {
+    if (raw.isEmpty) return null;
+    final isoMatch =
+        RegExp(r'(\d{4}-\d{2}-\d{2})(?:[ T](\d{1,2}):(\d{2}))?').firstMatch(raw);
+    if (isoMatch != null) {
+      final datePart = isoMatch.group(1)!;
+      final hour = int.tryParse(isoMatch.group(2) ?? '9') ?? 9;
+      final minute = int.tryParse(isoMatch.group(3) ?? '0') ?? 0;
+      final base = DateTime.tryParse(datePart);
+      if (base != null) {
+        return DateTime(base.year, base.month, base.day, hour, minute);
+      }
+    }
+    return DateTime.tryParse(raw);
   }
 
   String _delayLabel(Duration d) {

@@ -5,13 +5,14 @@ A 1:1 Flutter/Dart port of **Edged** from `edge.ai` — your private, offline on
 ## Features Implemented
 - **Phone Biometric / Device PIN App Lock** (`local_auth` via `USE_BIOMETRIC`, enabled by default when a screen lock is configured) + optional local **Profile** (`Name`, `Phone`, `Email` in Settings via `flutter_secure_storage`).
 - **7 On-Device Model Tiers** (Lite / Standard / Pro) with HuggingFace GGUF + `mmproj` downloads, device-aware **Best for Device** recommendation, pause/resume, auto-resume on foreground return, disk-full detection, `prompter_model_meta.json`, and 99%-size orphan self-healing.
-- **5-Tab Navigation**: `Chats`, `Knowledge`, `Scan`, `Agents`, and `Settings` (with `/proactive` accessible from the Chats AppBar bell icon).
-- **AI Chat + Offline Voice Mode** with SQLite persistence (`edge_chat.db` v4), auto-titling, last-10-message context trimming, live device context injection, on-device English Speech-to-Text (`speech_to_text`), sentence-buffered Text-to-Speech (`flutter_tts`), and real-time barge-in stop.
-- **Offline Knowledge Base (RAG + Citations)**: Multi-document `.txt`, `.md`, `.docx`, and `.pdf` indexing (up to 10 MB) with chunking, SQLite persistence (`KnowledgeDocumentEntity`, `KnowledgeChunkEntity`), hybrid keyword/BM25 retrieval, structured answers, and inline `[filename §chunk]` source citations.
-- **Offline Scan & Receipt OCR**: Camera & gallery image capture powered by on-device ML Kit Latin OCR (`google_mlkit_text_recognition`) feeding into `Qwen3.5` / `ChatEngine` for receipt totals, itemized lists, and text summaries.
-- **Proactive Local Assistant (`/proactive`)**: On-device Daily Briefing generator (`OVERVIEW`, `HIGHLIGHTS`, `NEXT ACTIONS`), scheduled offline reminders (`ProactiveReminderEntity`), and 24-hour background briefings (`workmanager` + `flutter_local_notifications`).
-- **Unified Agents + Agent-to-Agent (A2A) Chaining**: 12 predefined Agents (**Scheduled Email**, **Scheduled WhatsApp**, **Knowledge RAG**, **OCR & Receipt**, **Action & Reminder**, **Daily Briefing**, plus all 6 classic Skills: Summarizer, Translator, Code Explainer, Writing Assistant, Grammar Fixer, Brainstorm Helper), custom Agent builder (`CustomAgentEntity`), and multi-step A2A handoffs.
-- **Android & iOS Native Channels** (`com.edgedai.app/device` for RAM/storage probing, notification permission requests, and `ACTION_OPEN_DOCUMENT` file-to-cache streaming).
+- **5-Tab Adaptive Navigation**: `Chats`, `Knowledge`, `Scan`, `Agents`, and `Settings` (with adaptive `NavigationRail` on tablets `>= 700dp` and `/proactive` accessible from the Chats AppBar bell icon).
+- **AI Chat + Hands-Free Offline Voice**: SQLite persistence (`edge_chat.db` v4), real-time chat search, live `t/s` token speed indicator, local profile personalization, last-10-message context trimming, on-device English Speech-to-Text (`speech_to_text`), sentence-buffered Text-to-Speech (`flutter_tts`), optional **Hands-Free Voice Loop**, and real-time barge-in stop.
+- **Offline Knowledge Base (RAG + Tappable Citations)**: Multi-document `.txt`, `.md`, `.docx`, and `.pdf` indexing (up to 10 MB) with chunking, SQLite persistence (`KnowledgeDocumentEntity`, `KnowledgeChunkEntity`), English suffix stemming + hybrid keyword/BM25 retrieval, tappable `[filename §chunk]` excerpt sheets, and **Continue in Chat**.
+- **5-Script Offline Scan & Image OCR**: Camera & gallery capture powered by on-device ML Kit OCR across **Latin, Devanagari, Chinese, Japanese, and Korean** (`google_mlkit_text_recognition`) for any photo, visiting card, document, note, screenshot, or receipt—with **Continue in Chat** and **Run Agent on Scan**.
+- **Proactive Local Assistant (`/proactive`)**: On-device Daily Briefing generator (`OVERVIEW`, `HIGHLIGHTS`, `NEXT ACTIONS`), scheduled offline reminders with custom **Pick Date & Time** (`ProactiveReminderEntity`), and 24-hour background briefings (`workmanager` + `flutter_local_notifications`).
+- **Unified Agents + A2A Chaining + Smart Auto-Router**: 11 focused predefined Agents (**Scheduled Email**, **Scheduled WhatsApp**, **Card to Email**, **Calendar Event**, **Save Contact**, **Action & Reminder**, **Daily Briefing**, **Code Explainer** with photo OCR, **Summarizer**, **Translator**, **Writing & Grammar**), **Hybrid Smart Auto-Router** with voice quick capture, optional **Attach Knowledge Base (RAG)** toggle, recent run history, custom Agent builder (`CustomAgentEntity`), and multi-step A2A handoffs.
+- **Offline JSON Backup & Restore**: Export and restore all chats, knowledge docs, agents, runs, reminders, skills, and local profile as a single offline JSON file (`BackupService`).
+- **Android & iOS Native Channels** (`com.edgedai.app/device` for RAM/storage probing, notification permissions, `ACTION_OPEN_DOCUMENT` file-to-cache streaming, and zero-permission `ACTION_INSERT` Calendar & Contact intents).
 
 ## Getting Started
 
@@ -56,7 +57,7 @@ Release builds (`APK` and `AAB`) are signed using `android/key.properties` (poin
 - **`llama_flutter_android`** (`llama.cpp` Android bindings) — On-device GGUF LLM inference
 - **`speech_to_text`** — On-device English Speech-to-Text
 - **`flutter_tts`** — Local Text-to-Speech synthesis
-- **`google_mlkit_text_recognition`** — On-device ML Kit Latin OCR for Scan & Receipt Q&A
+- **`google_mlkit_text_recognition`** — On-device 5-script ML Kit OCR (Latin, Devanagari, Chinese, Japanese, Korean) for Scan & Agents
 - **`workmanager`** — Offline periodic background tasks
 - **`flutter_local_notifications`** — Local reminder & daily briefing notifications
 

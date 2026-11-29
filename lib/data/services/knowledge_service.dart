@@ -192,8 +192,30 @@ class KnowledgeService {
   List<String> _tokenize(String text) {
     return RegExp(r'[a-z0-9]{2,}')
         .allMatches(text.toLowerCase())
-        .map((m) => m.group(0)!)
-        .where((w) => !_stopWords.contains(w))
+        .map((m) => _stem(m.group(0)!))
+        .where((w) => w.length >= 2 && !_stopWords.contains(w))
         .toList();
+  }
+
+  /// Lightweight offline English suffix stemmer so morphological variants
+  /// (e.g. invoices/invoice, summarizing/summary, running/run) match reliably.
+  String _stem(String word) {
+    if (word.length <= 4) return word;
+    if (word.endsWith('ies') && word.length > 5) {
+      return '${word.substring(0, word.length - 3)}y';
+    }
+    if (word.endsWith('ing') && word.length > 5) {
+      return word.substring(0, word.length - 3);
+    }
+    if (word.endsWith('ed') && word.length > 4) {
+      return word.substring(0, word.length - 2);
+    }
+    if (word.endsWith('es') && word.length > 4) {
+      return word.substring(0, word.length - 2);
+    }
+    if (word.endsWith('s') && !word.endsWith('ss')) {
+      return word.substring(0, word.length - 1);
+    }
+    return word;
   }
 }

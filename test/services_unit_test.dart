@@ -261,5 +261,77 @@ void main() {
       expect(finalEvents[1].actionUrl, startsWith('mailto:team@example.com'));
       expect(agentService.logged.length, 2);
     });
+
+    test('AgentService.routePrompt routes natural requests to matching agents',
+        () {
+      final all = AgentService.builtInAgents;
+      expect(
+        AgentService.routePrompt('Schedule a dentist appointment tomorrow', all)
+            .id,
+        'calendar_event',
+      );
+      expect(
+        AgentService.routePrompt('Save business card contact for Priya', all)
+            .id,
+        'contact_saver',
+      );
+      expect(
+        AgentService.routePrompt('Draft an email to HR about leave', all).id,
+        'scheduled_email',
+      );
+      expect(
+        AgentService.routePrompt('Send a WhatsApp message to Raj', all).id,
+        'scheduled_whatsapp',
+      );
+      expect(
+        AgentService.routePrompt('Remind me to pay electricity bill', all).id,
+        'action_reminder',
+      );
+      expect(
+        AgentService.routePrompt('Send an email from this visiting card', all)
+            .id,
+        'card_to_email',
+      );
+      expect(
+        AgentService.routePrompt('Explain this Python code snippet', all).id,
+        'code_explainer',
+      );
+      expect(
+        AgentService.routePrompt('Fix grammar in my paragraph', all).id,
+        'writing_assistant',
+      );
+    });
+
+    test('AgentOrchestrator auto-extracts recipient email from visiting card text',
+        () async {
+      final chatEngine = ChatEngine();
+      await chatEngine.loadModel(
+        modelPath: '/tmp/mock.gguf',
+        promptFormat: PromptFormat.chatML,
+      );
+      final agentService = _InMemoryAgentService();
+      final db = AppDatabase();
+      final docService = DocumentService();
+      final orchestrator = AgentOrchestrator(
+        chatEngine: chatEngine,
+        agentService: agentService,
+        knowledgeService: KnowledgeService(db, docService),
+        visionEngine: VisionEngine(chatEngine),
+        proactiveService: ProactiveService(db),
+        chatHistoryService: ChatHistoryService(db),
+      );
+
+      final cardAgent = AgentService.getBuiltInById('card_to_email')!;
+      final events = await orchestrator
+          .runAgentChain(
+            primaryAgent: cardAgent,
+            userInput: '田中太郎 / Taro Tanaka\nCEO, Tokyo Labs\ntaro.tanaka@tokyolabs.jp',
+          )
+          .where((e) => !e.isStreaming)
+          .toList();
+
+      expect(events.length, 1);
+      expect(events.first.actionUrl, startsWith('mailto:taro.tanaka@tokyolabs.jp'));
+    });
   });
 }
