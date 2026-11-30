@@ -20,9 +20,9 @@
 - **FR-3.3**: `/proactive` (`ProactiveScreen`) is accessible from the `Chats` AppBar.
 
 ### FR-4: AI Chat & Offline Voice Mode
-- **FR-4.1**: Create, search, list, swipe-delete, and auto-title chat sessions in SQLite (`edge_chat.db` v4).
-- **FR-4.2**: Stream tokens via `llama_flutter_android` with ~80 ms UI throttling, live `t/s` speed indicator, 10s "Still thinking…" indicator, 120s timeout, and user-triggered Stop.
-- **FR-4.3**: Trim conversation history to fit context budget and enrich the system prompt with live device info (`DeviceService.buildDeviceContextString`) and optional local `UserProfile.name`.
+- **FR-4.1**: Create, search, list, swipe-delete (with dismissible Undo snackbar), and auto-title chat sessions in SQLite (`edge_chat.db` v4), keeping tabs synchronized via `dataRefreshProvider`.
+- **FR-4.2**: Stream serialized tokens via `llama_flutter_android` with ~80 ms UI throttling, markdown & copyable code-block rendering, smart auto-scroll, conditional **Continue** button on max-token truncation, live `t/s` speed indicator, 10s "Still thinking…" indicator, 45s inactivity timeout, and user-triggered Stop.
+- **FR-4.3**: Trim conversation history with a safe `2.2 chars/token` budget to prevent `n_ctx` overflows and enrich the system prompt with live device info (`DeviceService.buildDeviceContextString`) and optional local `UserProfile.name`.
 - **FR-4.4**: Support on-device English Speech-to-Text (`speech_to_text` with `onDevice: true`), sentence-buffered local Text-to-Speech (`flutter_tts`), optional **Hands-Free Voice Loop**, and real-time barge-in cancellation (`VoiceService`).
 
 ### FR-5: Unified Agents, Smart Auto-Router & A2A Chaining
@@ -32,15 +32,15 @@
 
 ### FR-6: Offline Knowledge Base (RAG + Citations)
 - **FR-6.1**: Support `.txt`, `.md`, `.docx` (ZIP `word/document.xml` parsing), and `.pdf` (text extraction via `syncfusion_flutter_pdf`) up to 10 MB, streamed via `ACTION_OPEN_DOCUMENT` to a local cache file on Android.
-- **FR-6.2**: Chunk documents (`DocumentService.chunkText`), persist chunks in `KnowledgeDocumentEntity` / `KnowledgeChunkEntity`, retrieve top matching chunks with English suffix stemming (`KnowledgeService.searchChunks`), display structured answers (`StructuredResponseCard`) with tappable `[filename §chunk]` excerpt sheets, and support **Continue in Chat**.
+- **FR-6.2**: Parse documents in a background `Isolate`, chunk and batch-insert into `KnowledgeDocumentEntity` / `KnowledgeChunkEntity`, retrieve top matching chunks with Okapi BM25 IDF + plural normalization + relevance cutoff (`KnowledgeService.searchChunks`), display structured answers (`StructuredResponseCard`) with tappable `[filename §chunk]` excerpt sheets, and support inline multi-turn follow-up Q&A.
 
 ### FR-7: Multi-Script Scan & Image OCR
-- **FR-7.1**: Allow camera capture and Android Photo Picker selection via `image_picker` (without `READ_MEDIA_IMAGES`), extract text offline via 5-script `google_mlkit_text_recognition` (Latin, Devanagari, Chinese, Japanese, Korean), stream structured answers (`SUMMARY` / `DETAILS`), and support **Continue in Chat** and **Run Agent on Scan**.
+- **FR-7.1**: Allow camera capture and Android Photo Picker selection via `image_picker` (without `READ_MEDIA_IMAGES`), extract text offline via 5-script `google_mlkit_text_recognition` (Latin, Devanagari, Chinese, Japanese, Korean), stream structured answers (`SUMMARY` / `DETAILS`), and support inline multi-turn follow-up Q&A and **Run Agent on Scan / Send to Agent**.
 
 ### FR-8: Proactive Local Assistant & Offline Backup
 - **FR-8.1**: Generate structured on-device Daily Briefings (`OVERVIEW`, `HIGHLIGHTS`, `NEXT ACTIONS`) from local chats, Knowledge Base docs, and pending reminders.
-- **FR-8.2**: Schedule and manage offline local reminders with preset delays or custom **Pick Date & Time** (`ProactiveReminderEntity`, `flutter_local_notifications`) and optional 24-hour periodic briefings (`workmanager`).
-- **FR-8.3**: Export and restore all local SQLite user tables and `UserProfile` as an offline JSON file (`BackupService`) from `SettingsScreen`.
+- **FR-8.2**: Schedule and manage offline local reminders with preset delays or custom **Pick Date & Time** (`ProactiveReminderEntity`, `flutter_local_notifications`, cancelling tasks when marked complete) and optional 24-hour periodic briefings (`workmanager`).
+- **FR-8.3**: Export via Android's native **Save As** (`ACTION_CREATE_DOCUMENT`) and restore all 9 SQLite user tables and `UserProfile` with schema & column validation (`BackupService`) from `SettingsScreen`.
 
 ## 2. Non-Functional Requirements
 - **NFR-1 (Privacy / Offline-First)**: Zero network calls except user-initiated HuggingFace model downloads.

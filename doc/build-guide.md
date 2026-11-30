@@ -175,7 +175,7 @@ Create a singleton `AppDatabase` managing `edge_chat.db` at `version: 4` with 10
 ### Step 8 — Offline Multi-Script Scan & Image OCR (`vision_engine.dart` + `image_qa_screen.dart`)
 1. Pick or capture an image via `image_picker` (`maxWidth: 1600`, `imageQuality: 85`).
 2. Run `TextRecognizer` for `latin` plus `devanagiri`, `chinese`, `japanese`, and `korean` inside `try/finally` blocks, merging unique non-ASCII lines cleanly.
-3. Show the detected character count, quick-action chips (*"Summarize this text"*, *"Extract key points & dates"*, *"Extract all text cleanly"*, *"Run Agent on Scan"*), and stream structured `SUMMARY:` / `DETAILS:` results with **Continue in Chat** and **Send to Agent**.
+3. Show the detected character count, quick-action chips (*"Summarize this text"*, *"Extract key points & dates"*, *"Extract all text cleanly"*, *"Run Agent on Scan"*), and stream structured `SUMMARY:` / `DETAILS:` results with inline multi-turn follow-up Q&A and **Send to Agent**.
 
 ---
 

@@ -46,17 +46,17 @@
 ## 5. UI Features & Navigation (`lib/features/`, `lib/app.dart`, `lib/main.dart`)
 - [x] `LoadingScreen` (phone biometric/PIN unlock gate on launch)
 - [x] `MainShellScreen` (adaptive 5-tab navigation: `Chats`, `Knowledge`, `Scan`, `Agents`, `Settings` + tablet `NavigationRail`)
-- [x] `ChatListScreen` (real-time search), `ChatScreen` (live `t/s`, profile name, hands-free voice loop, mic + barge-in), `ChatBubbleWidget`
-- [x] `DocumentQaScreen` (Knowledge Base with multi-doc RAG, tappable citation sheets, and Continue in Chat)
-- [x] `ImageQaScreen` (5-script Scan & Image OCR + Continue in Chat + Run Agent on Scan)
-- [x] `ProactiveScreen` (`/proactive`: Daily Briefing + Smart Reminders with custom Pick Date & Time)
+- [x] `ChatListScreen` (real-time search + dismissible Undo delete + pull-to-refresh), `ChatScreen` (markdown/code blocks, smart auto-scroll, conditional Continue, live `t/s`, 45s inactivity timeout, hands-free voice loop), `ChatBubbleWidget` (48 dp tap targets)
+- [x] `DocumentQaScreen` (Knowledge Base with background `Isolate` parsing, batched inserts, true BM25 RAG, tappable citation sheets, and inline multi-turn Q&A)
+- [x] `ImageQaScreen` (5-script Scan & Image OCR + inline multi-turn Q&A + Run Agent on Scan / Send to Agent)
+- [x] `ProactiveScreen` (`/proactive`: Daily Briefing + Smart Reminders with custom Pick Date & Time and cancel-on-complete)
 - [x] `AgentsScreen` (Smart Auto-Router bar + voice quick capture + Recent Runs history), `AgentRunScreen` (voice input, Attach RAG toggle, custom Date/Time, Calendar/Contact/Email/WhatsApp actions), `CreateAgentScreen`
-- [x] `SettingsScreen` (Why 100% Offline card, App Lock toggle, optional local Profile, Local Backup & Restore JSON), `ModelSelectionScreen` (device-aware `Best for Device` pick), `ModelDownloadScreen` (auto-resume on foreground return)
+- [x] `SettingsScreen` (Why 100% Offline card, App Lock toggle, optional local Profile, Save-As Local Backup & Restore JSON across all 9 tables), `ModelSelectionScreen` (device-aware `Best for Device` pick), `ModelDownloadScreen` (auto-resume on foreground return)
 - [x] `dist/play_store_assets/` (512x512 icon, 1024x500 feature graphic, phone screenshots, store listing copy; untracked) & Play Store Closed Alpha `1.0.0+4` bundle
 
 ## 6. Tests & Verification
 - [x] `test/edged_core_test.dart` (unit tests for `ModelTier`, `PromptFormat`, built-in skills/agents/countries)
-- [x] `test/services_unit_test.dart` (unit tests for `DocumentService`, `DeviceCompatibilityReport`, `PromptFormat`, `ChatEngine`, `AgentOrchestrator` A2A + visiting card auto-email, `AgentService.routePrompt`)
+- [x] `test/services_unit_test.dart` (unit tests for `DocumentService`, `DeviceCompatibilityReport`, `PromptFormat`, `ChatEngine`, `AgentOrchestrator` A2A + visiting card auto-email, `AgentService.routePrompt`, `KnowledgeService.rankChunks` BM25/stemmer/overview/cutoff)
 - [x] `integration_test/app_e2e_test.dart`
-- [x] `dart analyze --no-fatal-warnings` (0 errors) & `flutter test --no-pub` (16/16 passed)
-- [x] Signed release APK (98.6 MB) + AAB (79.91 MB) built via `.\android-pack.ps1 -AppBundle` and verified on physical Android device (`ZD222XK2FC`)
+- [x] `dart analyze --no-fatal-warnings` (0 errors) & `flutter test --no-pub` (17/17 passed)
+- [x] Signed release APK (98.69 MB) + AAB (79.96 MB) built via `.\android-pack.ps1 -AppBundle` and verified on physical Android device (`ZD222XK2FC`)
