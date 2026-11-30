@@ -133,17 +133,18 @@ class ChatEngine {
   @visibleForTesting
   ChatRequest trimRequestToContext(ChatRequest request) {
     final maxOut = request.maxTokens ?? _options.maxTokens;
+    // Leave generous headroom for template tokens and dense code/non-ASCII tokenization.
     final promptTokenBudget =
-        (_options.contextSize - maxOut - 64).clamp(128, _options.contextSize);
-    final totalCharBudget = (promptTokenBudget * 3.5).floor();
+        (_options.contextSize - maxOut - 96).clamp(128, _options.contextSize);
+    final totalCharBudget = (promptTokenBudget * 2.2).floor();
 
     String? sys = request.systemPrompt;
-    final maxSysChars = (totalCharBudget * 0.4).floor();
+    final maxSysChars = (totalCharBudget * 0.35).floor();
     if (sys != null && sys.length > maxSysChars) {
       sys = '${sys.substring(0, maxSysChars)}\n...[truncated]';
     }
 
-    var remainingChars = totalCharBudget - (sys?.length ?? 0) - 32;
+    var remainingChars = totalCharBudget - (sys?.length ?? 0) - 48;
     if (remainingChars < 128) remainingChars = 128;
 
     final kept = <ChatMessage>[];

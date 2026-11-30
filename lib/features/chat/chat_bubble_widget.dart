@@ -12,6 +12,7 @@ class ChatBubbleModel {
   bool hasStartedStreaming;
   bool isStillThinking;
   bool hasFailed;
+  bool isTruncated;
   final DateTime timestamp;
 
   ChatBubbleModel({
@@ -22,6 +23,7 @@ class ChatBubbleModel {
     this.hasStartedStreaming = false,
     this.isStillThinking = false,
     this.hasFailed = false,
+    this.isTruncated = false,
     DateTime? timestamp,
   }) : timestamp = timestamp ?? DateTime.now();
 }
@@ -30,12 +32,14 @@ class ChatBubbleWidget extends StatelessWidget {
   final ChatBubbleModel bubble;
   final VoidCallback? onRetry;
   final VoidCallback? onRegenerate;
+  final VoidCallback? onContinue;
 
   const ChatBubbleWidget({
     super.key,
     required this.bubble,
     this.onRetry,
     this.onRegenerate,
+    this.onContinue,
   });
 
   @override
@@ -133,25 +137,26 @@ class ChatBubbleWidget extends StatelessWidget {
                 textColor: textColor,
                 isDark: isDark,
               ),
-            if (bubble.isUser && !bubble.isStreaming && onRegenerate != null)
-              Align(
-                alignment: Alignment.centerRight,
-                child: TextButton.icon(
-                  onPressed: onRegenerate,
-                  style: TextButton.styleFrom(
-                    foregroundColor: Colors.white.withValues(alpha: 0.9),
-                    minimumSize: const Size(48, 40),
-                    padding: const EdgeInsets.symmetric(horizontal: 10),
-                    tapTargetSize: MaterialTapTargetSize.padded,
-                  ),
-                  icon: const Icon(Icons.refresh_rounded, size: 16),
-                  label: const Text('Regenerate', style: TextStyle(fontSize: 13)),
-                ),
-              ),
             if (!bubble.isUser && !bubble.isStreaming && rawContent.isNotEmpty)
               Wrap(
                 spacing: 4,
                 children: [
+                  if (bubble.isTruncated &&
+                      !bubble.hasFailed &&
+                      onContinue != null)
+                    FilledButton.tonalIcon(
+                      onPressed: onContinue,
+                      style: FilledButton.styleFrom(
+                        minimumSize: const Size(48, 38),
+                        padding: const EdgeInsets.symmetric(horizontal: 12),
+                        tapTargetSize: MaterialTapTargetSize.padded,
+                      ),
+                      icon: const Icon(Icons.play_arrow_rounded, size: 17),
+                      label: const Text(
+                        'Continue',
+                        style: TextStyle(fontSize: 13),
+                      ),
+                    ),
                   TextButton.icon(
                     onPressed: () {
                       Clipboard.setData(ClipboardData(text: plainCopyContent));

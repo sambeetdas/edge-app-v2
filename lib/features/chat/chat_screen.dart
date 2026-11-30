@@ -32,7 +32,10 @@ class _ChatScreenState extends ConsumerState<ChatScreen> {
   bool _handsFreeLoop = false;
   bool _isListening = false;
   double? _tokensPerSec;
+  static const int _replyMaxTokens = 512;
+
   String? _loadError;
+  bool _stoppedByUser = false;
   Timer? _thinkingTimer;
   Timer? _timeoutTimer;
 
@@ -126,6 +129,14 @@ class _ChatScreenState extends ConsumerState<ChatScreen> {
     }
 
     _inputController.clear();
+    if (text.length > 3500 && mounted) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(
+          content: Text('Long prompt trimmed automatically to fit model memory.'),
+          duration: Duration(seconds: 2),
+        ),
+      );
+    }
 
     if (_bubbles.isEmpty) {
       final autoTitle =
@@ -227,9 +238,10 @@ class _ChatScreenState extends ConsumerState<ChatScreen> {
             ),
           )
           .toList(),
-      maxTokens: 512,
+      maxTokens: _replyMaxTokens,
     );
 
+    _stoppedByUser = false;
     _thinkingTimer?.cancel();
     _thinkingTimer = Timer(const Duration(seconds: 10), () {
       if (mounted && streamingBubble.isStreaming) {
@@ -307,6 +319,10 @@ class _ChatScreenState extends ConsumerState<ChatScreen> {
       }
 
       if (mounted) {
+        final hitMaxTokens = !timedOut &&
+            !_stoppedByUser &&
+            finalContent.isNotEmpty &&
+            tokenCount >= (_replyMaxTokens - 12);
         setState(() {
           if (savedId != null) {
             streamingBubble.id = savedId;
@@ -315,6 +331,7 @@ class _ChatScreenState extends ConsumerState<ChatScreen> {
               ? (timedOut ? 'Generation timed out.' : 'Stopped.')
               : finalContent;
           streamingBubble.isStreaming = false;
+          streamingBubble.isTruncated = hitMaxTokens;
           _isGenerating = false;
           if (totalElapsedSec > 0.1 && tokenCount > 0) {
             _tokensPerSec = tokenCount / totalElapsedSec;
@@ -345,7 +362,117 @@ class _ChatScreenState extends ConsumerState<ChatScreen> {
     }
   }
 
+  Future<void> _continueAt(int index) async {
+    if (_isGenerating || index < 0 || index >= _bubbles.length) return;
+    final bubble = _bubbles[index];
+    if (bubble.isUser || bubble.content.trim().isEmpty) return;
+
+    final existing = bubble.content;
+    final tail = existing.length > 650
+        ? existing.substring(existing.length - 650)
+        : existing;
+
+    setState(() {
+      _isGenerating = true;
+      _stoppedByUser = false;
+      bubble.isStreaming = true;
+      bubble.hasStartedStreaming = true;
+      bubble.isTruncated = false;
+    });
+
+    final request = ChatRequest(
+      systemPrompt:
+          'You are Edged, a helpful offline AI assistant. Continue the previous answer seamlessly without repeating what was already written.',
+      messages: [
+        ChatMessage(role: ChatRole.assistant, content: tail),
+        const ChatMessage(
+          role: ChatRole.user,
+          content: 'Continue directly from where you stopped without repeating.',
+        ),
+      ],
+      maxTokens: _replyMaxTokens,
+    );
+
+    bool timedOut = false;
+    void resetInactivityTimer() {
+      _timeoutTimer?.cancel();
+      _timeoutTimer = Timer(const Duration(seconds: 45), () {
+        timedOut = true;
+        ref.read(chatEngineProvider).stopGeneration();
+      });
+    }
+    resetInactivityTimer();
+
+    final added = StringBuffer();
+    int tokenCount = 0;
+    final startMs = DateTime.now().millisecondsSinceEpoch;
+    int lastUiMs = startMs;
+
+    try {
+      await for (final token
+          in ref.read(chatEngineProvider).generateStream(request)) {
+        resetInactivityTimer();
+        added.write(token);
+        tokenCount++;
+        final nowMs = DateTime.now().millisecondsSinceEpoch;
+        if (nowMs - lastUiMs >= 80 && mounted) {
+          lastUiMs = nowMs;
+          final elapsedSec = (nowMs - startMs) / 1000.0;
+          setState(() {
+            bubble.content = '$existing${added.toString()}';
+            if (elapsedSec > 0.2) {
+              _tokensPerSec = tokenCount / elapsedSec;
+            }
+          });
+          _scrollToBottom();
+        }
+      }
+
+      final combined = '$existing${added.toString()}'.trim();
+      final totalElapsedSec =
+          (DateTime.now().millisecondsSinceEpoch - startMs) / 1000.0;
+      if (added.isNotEmpty) {
+        await ref.read(chatHistoryServiceProvider).updateMessageContent(
+              sessionId: widget.sessionId,
+              messageId: bubble.id,
+              content: combined,
+            );
+      }
+
+      if (mounted) {
+        final hitMaxTokens = !timedOut &&
+            !_stoppedByUser &&
+            tokenCount >= (_replyMaxTokens - 12);
+        setState(() {
+          bubble.content = combined;
+          bubble.isStreaming = false;
+          bubble.isTruncated = hitMaxTokens;
+          _isGenerating = false;
+          if (totalElapsedSec > 0.1 && tokenCount > 0) {
+            _tokensPerSec = tokenCount / totalElapsedSec;
+          }
+        });
+      }
+    } catch (e) {
+      if (mounted) {
+        setState(() {
+          bubble.isStreaming = false;
+          _isGenerating = false;
+        });
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(content: Text('Could not continue: $e')),
+        );
+      }
+    } finally {
+      _timeoutTimer?.cancel();
+      if (mounted && _isGenerating) {
+        setState(() => _isGenerating = false);
+      }
+    }
+  }
+
   void _stopGeneration() {
+    _stoppedByUser = true;
     ref.read(chatEngineProvider).stopGeneration();
     ref.read(voiceServiceProvider).stopSpeaking();
   }
@@ -505,9 +632,9 @@ class _ChatScreenState extends ConsumerState<ChatScreen> {
                                       alignment: WrapAlignment.center,
                                       children: [
                                         for (final prompt in const [
-                                          'Summarize a topic in 3 bullets',
-                                          'Write a polite follow-up email',
-                                          'Explain how neural networks work',
+                                          'What are 5 quick high-protein breakfast ideas?',
+                                          'Explain compound interest with a simple example',
+                                          'Give me a 5-minute desk stretch routine',
                                         ])
                                           ActionChip(
                                             label: Text(prompt),
@@ -534,6 +661,10 @@ class _ChatScreenState extends ConsumerState<ChatScreen> {
                                 onRegenerate: _isGenerating
                                     ? null
                                     : () => _regenerateAt(i),
+                                onContinue: (_isGenerating ||
+                                        !_bubbles[i].isTruncated)
+                                    ? null
+                                    : () => _continueAt(i),
                               ),
                             ),
                     ),

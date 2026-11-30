@@ -5,7 +5,6 @@ import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
-import 'package:go_router/go_router.dart';
 
 import '../../core/utils/formatters.dart';
 import '../../core/widgets/structured_response_card.dart';
@@ -13,6 +12,17 @@ import '../../data/services/knowledge_service.dart';
 import '../../engine/models/chat_models.dart';
 import '../../providers/app_providers.dart';
 import '../../providers/model_loader_helper.dart';
+
+class _KnowledgeTurn {
+  final String question;
+  String answer = '';
+  List<KnowledgeChunkMatch> citations;
+
+  _KnowledgeTurn({
+    required this.question,
+    this.citations = const [],
+  });
+}
 
 class DocumentQaScreen extends ConsumerStatefulWidget {
   const DocumentQaScreen({super.key});
@@ -27,8 +37,8 @@ class _DocumentQaScreenState extends ConsumerState<DocumentQaScreen> {
 
   final _questionCtrl = TextEditingController();
   List<KnowledgeDocumentEntity> _docs = [];
-  List<KnowledgeChunkMatch> _citations = [];
-  String _answer = '';
+  final List<_KnowledgeTurn> _turns = [];
+  List<KnowledgeChunkMatch> _lastCitations = [];
   bool _isExtracting = false;
   bool _isAsking = false;
   String? _error;
@@ -108,8 +118,7 @@ class _DocumentQaScreenState extends ConsumerState<DocumentQaScreen> {
       if (!mounted) return;
       setState(() {
         _isExtracting = false;
-        _answer = '';
-        _citations = [];
+        _error = null;
       });
     } catch (e, st) {
       debugPrint('Knowledge upload error: $e\n$st');
@@ -129,19 +138,24 @@ class _DocumentQaScreenState extends ConsumerState<DocumentQaScreen> {
   Future<void> _ask() async {
     final question = _questionCtrl.text.trim();
     if (_docs.isEmpty || question.isEmpty || _isAsking) return;
+    FocusScope.of(context).unfocus();
 
     setState(() {
       _isAsking = true;
-      _answer = '';
-      _citations = [];
       _error = null;
     });
 
     try {
       await ensureModelLoadedFromWidget(ref);
-      final matches = await ref
+      var matches = await ref
           .read(knowledgeServiceProvider)
           .searchChunks(question, topK: 4);
+
+      // For conversational follow-ups inside an active thread (e.g. "explain point 2"),
+      // reuse the previous turn's excerpts if no new keywords matched directly.
+      if (matches.isEmpty && _turns.isNotEmpty && _lastCitations.isNotEmpty) {
+        matches = _lastCitations;
+      }
 
       if (matches.isEmpty) {
         setState(() {
@@ -153,26 +167,46 @@ class _DocumentQaScreenState extends ConsumerState<DocumentQaScreen> {
         return;
       }
 
+      _questionCtrl.clear();
+      final turn = _KnowledgeTurn(question: question, citations: matches);
+      setState(() {
+        _turns.add(turn);
+        _lastCitations = matches;
+      });
+
       final contextBlock = matches
           .map((m) => '[${m.citationLabel}]\n${m.content}')
           .join('\n\n---\n\n');
 
+      final historyMessages = <ChatMessage>[];
+      final priorTurns = _turns.length > 1
+          ? _turns.sublist(
+              (_turns.length - 5).clamp(0, _turns.length - 1),
+              _turns.length - 1,
+            )
+          : const <_KnowledgeTurn>[];
+      for (final t in priorTurns) {
+        historyMessages.add(ChatMessage(role: ChatRole.user, content: t.question));
+        if (t.answer.isNotEmpty) {
+          historyMessages.add(
+            ChatMessage(role: ChatRole.assistant, content: t.answer),
+          );
+        }
+      }
+      historyMessages.add(ChatMessage(role: ChatRole.user, content: question));
+
       final request = ChatRequest(
         systemPrompt:
             'You are Edged Knowledge, an offline document assistant. '
-            'Answer strictly using the provided excerpts and cite sources inline like [filename §chunk]. '
+            'Answer strictly using the provided document excerpts and cite sources inline like [filename §chunk]. '
             'Use ONLY these plain-text sections (no markdown #, **, or code blocks):\n\n'
             'ANSWER:\n'
             '<1-3 clear sentences directly answering the question with inline citations>\n\n'
             'KEY POINTS:\n'
             '• <supporting point with citation>\n'
-            '• <supporting point with citation>',
-        messages: [
-          ChatMessage(
-            role: ChatRole.user,
-            content: 'Excerpts:\n\n$contextBlock\n\nQuestion: $question',
-          ),
-        ],
+            '• <supporting point with citation>\n\n'
+            'Document Excerpts:\n$contextBlock',
+        messages: historyMessages,
         temperature: 0.3,
         topP: 0.9,
         maxTokens: 512,
@@ -190,8 +224,7 @@ class _DocumentQaScreenState extends ConsumerState<DocumentQaScreen> {
           lastUiMs = nowMs;
           if (mounted) {
             setState(() {
-              _answer = Formatters.stripMarkdown(sb.toString());
-              _citations = matches;
+              turn.answer = Formatters.stripMarkdown(sb.toString());
             });
           }
         }
@@ -199,8 +232,7 @@ class _DocumentQaScreenState extends ConsumerState<DocumentQaScreen> {
 
       if (mounted) {
         setState(() {
-          _answer = Formatters.stripMarkdown(sb.toString());
-          _citations = matches;
+          turn.answer = Formatters.stripMarkdown(sb.toString());
           _isAsking = false;
         });
       }
@@ -268,40 +300,29 @@ class _DocumentQaScreenState extends ConsumerState<DocumentQaScreen> {
     );
   }
 
-  Future<void> _continueInChat() async {
-    final history = ref.read(chatHistoryServiceProvider);
-    final q = _questionCtrl.text.trim();
-    final session = await history.createSession(
-      title: q.isNotEmpty
-          ? 'Doc: ${q.length > 32 ? '${q.substring(0, 32)}…' : q}'
-          : 'Knowledge Follow-up',
-    );
-    final excerptSummary = _citations
-        .take(2)
-        .map((c) => '[${c.citationLabel}] ${c.content}')
-        .join('\n\n');
-    await history.addMessage(
-      sessionId: session.id,
-      role: 'user',
-      content: 'Based on my indexed documents:\n$excerptSummary\n\nQuestion: $q',
-    );
-    await history.addMessage(
-      sessionId: session.id,
-      role: 'assistant',
-      content: _answer,
-    );
-    ref.read(dataRefreshProvider.notifier).bump();
-    if (!mounted) return;
-    context.push('/chat/${session.id}');
-  }
-
   @override
   Widget build(BuildContext context) {
     ref.listen<int>(dataRefreshProvider, (_, __) => _loadDocs());
     final theme = Theme.of(context);
 
     return Scaffold(
-      appBar: AppBar(title: const Text('Knowledge Base')),
+      appBar: AppBar(
+        title: const Text('Knowledge Base'),
+        actions: [
+          if (_turns.isNotEmpty)
+            IconButton(
+              tooltip: 'Clear Q&A thread',
+              icon: const Icon(Icons.delete_sweep_outlined),
+              onPressed: _isAsking
+                  ? null
+                  : () => setState(() {
+                        _turns.clear();
+                        _lastCitations = [];
+                        _error = null;
+                      }),
+            ),
+        ],
+      ),
       body: ListView(
         padding: const EdgeInsets.all(16),
         children: [
@@ -387,72 +408,99 @@ class _DocumentQaScreenState extends ConsumerState<DocumentQaScreen> {
                 ),
               ),
           ],
+          if (_turns.isNotEmpty) ...[
+            const SizedBox(height: 18),
+            for (final turn in _turns) ...[
+              Align(
+                alignment: Alignment.centerRight,
+                child: Container(
+                  constraints: BoxConstraints(
+                    maxWidth: MediaQuery.sizeOf(context).width * 0.82,
+                  ),
+                  margin: const EdgeInsets.only(bottom: 10),
+                  padding: const EdgeInsets.symmetric(
+                    horizontal: 14,
+                    vertical: 10,
+                  ),
+                  decoration: BoxDecoration(
+                    color: theme.colorScheme.primaryContainer,
+                    borderRadius: BorderRadius.circular(16),
+                  ),
+                  child: Text(
+                    turn.question,
+                    style: theme.textTheme.bodyMedium?.copyWith(
+                      color: theme.colorScheme.onPrimaryContainer,
+                      fontWeight: FontWeight.w500,
+                    ),
+                  ),
+                ),
+              ),
+              StructuredResponseCard(
+                title: 'Knowledge Answer',
+                icon: Icons.auto_awesome_outlined,
+                text: turn.answer.isEmpty ? 'Thinking…' : turn.answer,
+                footer: turn.citations.isNotEmpty
+                    ? Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          Text(
+                            'Sources (tap to inspect excerpt)',
+                            style: theme.textTheme.labelMedium?.copyWith(
+                              fontWeight: FontWeight.w700,
+                              letterSpacing: 0.6,
+                              color: theme.colorScheme.primary,
+                            ),
+                          ),
+                          const SizedBox(height: 8),
+                          Wrap(
+                            spacing: 8,
+                            runSpacing: 6,
+                            children: turn.citations
+                                .map(
+                                  (c) => ActionChip(
+                                    avatar: Icon(
+                                      Icons.article_outlined,
+                                      size: 16,
+                                      color: theme.colorScheme.primary,
+                                    ),
+                                    label: Text(c.citationLabel),
+                                    visualDensity: VisualDensity.compact,
+                                    onPressed: () => _showCitationSheet(c),
+                                  ),
+                                )
+                                .toList(),
+                          ),
+                        ],
+                      )
+                    : null,
+              ),
+              const SizedBox(height: 14),
+            ],
+          ],
           const SizedBox(height: 16),
           TextField(
             controller: _questionCtrl,
             minLines: 2,
             maxLines: 4,
-            decoration: const InputDecoration(
-              hintText: 'Search & ask across your indexed documents...',
+            decoration: InputDecoration(
+              hintText: _turns.isEmpty
+                  ? 'Search & ask across your indexed documents...'
+                  : 'Ask a follow-up question in this thread...',
             ),
           ),
           const SizedBox(height: 12),
           FilledButton.icon(
             onPressed: (_docs.isEmpty || _isAsking) ? null : _ask,
             icon: Icon(_isAsking ? Icons.hourglass_top : Icons.search_rounded),
-            label: Text(_isAsking ? 'Searching & Answering…' : 'Ask Knowledge Base'),
+            label: Text(
+              _isAsking
+                  ? 'Searching & Answering…'
+                  : (_turns.isEmpty ? 'Ask Knowledge Base' : 'Ask Follow-up'),
+            ),
           ),
           if (_error != null) ...[
             const SizedBox(height: 12),
             Text(_error!, style: TextStyle(color: theme.colorScheme.error)),
-          ],
-          if (_answer.isNotEmpty) ...[
-            const SizedBox(height: 18),
-            StructuredResponseCard(
-              title: 'Knowledge Answer',
-              icon: Icons.auto_awesome_outlined,
-              text: _answer,
-              footer: Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  if (_citations.isNotEmpty) ...[
-                    Text(
-                      'Sources (tap to inspect excerpt)',
-                      style: theme.textTheme.labelMedium?.copyWith(
-                        fontWeight: FontWeight.w700,
-                        letterSpacing: 0.6,
-                        color: theme.colorScheme.primary,
-                      ),
-                    ),
-                    const SizedBox(height: 8),
-                    Wrap(
-                      spacing: 8,
-                      runSpacing: 6,
-                      children: _citations
-                          .map(
-                            (c) => ActionChip(
-                              avatar: Icon(
-                                Icons.article_outlined,
-                                size: 16,
-                                color: theme.colorScheme.primary,
-                              ),
-                              label: Text(c.citationLabel),
-                              visualDensity: VisualDensity.compact,
-                              onPressed: () => _showCitationSheet(c),
-                            ),
-                          )
-                          .toList(),
-                    ),
-                    const SizedBox(height: 12),
-                  ],
-                  FilledButton.tonalIcon(
-                    onPressed: _isAsking ? null : _continueInChat,
-                    icon: const Icon(Icons.forum_outlined, size: 18),
-                    label: const Text('Continue in Chat'),
-                  ),
-                ],
-              ),
-            ),
           ],
         ],
       ),

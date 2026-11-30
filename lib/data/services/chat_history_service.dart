@@ -116,6 +116,26 @@ class ChatHistoryService {
     );
   }
 
+  Future<void> updateMessageContent({
+    required String sessionId,
+    required String messageId,
+    required String content,
+  }) async {
+    final db = await _db.database;
+    await db.update(
+      'ChatMessageEntity',
+      {'Content': content},
+      where: 'Id = ?',
+      whereArgs: [messageId],
+    );
+    await db.update(
+      'ChatSessionEntity',
+      {'UpdatedAt': DateTime.now().toUtc().toIso8601String()},
+      where: 'Id = ?',
+      whereArgs: [sessionId],
+    );
+  }
+
   Future<void> updateSessionSummary({
     required String sessionId,
     required String summary,

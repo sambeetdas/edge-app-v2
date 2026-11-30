@@ -359,6 +359,20 @@ void main() {
       expect(hit.length, 1);
       expect(hit.first.fileName, 'billing.pdf');
 
+      // Single-chunk corpus must still match a single keyword cleanly.
+      final singleChunkHit = KnowledgeService.rankChunks(
+        query: 'invoice',
+        rows: [rows.first],
+      );
+      expect(singleChunkHit.length, 1);
+
+      // Broad overview queries like "explain it" return opening chunks.
+      final overview = KnowledgeService.rankChunks(
+        query: 'explain it',
+        rows: [rows.first],
+      );
+      expect(overview.length, 1);
+
       final miss = KnowledgeService.rankChunks(
         query: 'quantum cryptography',
         rows: rows,

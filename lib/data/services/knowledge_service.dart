@@ -139,7 +139,7 @@ class KnowledgeService {
   Future<List<KnowledgeChunkMatch>> searchChunks(
     String query, {
     int topK = 4,
-    double minScore = 0.4,
+    double minScore = 0.1,
   }) async {
     final db = await _db.database;
     final rows = await db.query('KnowledgeChunkEntity');
@@ -151,21 +151,28 @@ class KnowledgeService {
     );
   }
 
+  static final _overviewIntentRe = RegExp(
+    r'\b(explain|summarize|summary|summarise|overview|describe|outline|takeaways|highlights|key points|what is this|about this|tell me about)\b',
+    caseSensitive: false,
+  );
+
   /// Pure-Dart Okapi BM25 + exact-phrase ranker with conservative plural
-  /// normalization. Returns only chunks meeting [minScore].
+  /// normalization. Returns only chunks meeting [minScore], except for
+  /// broad overview/explanation queries which fall back to opening chunks.
   @visibleForTesting
   static List<KnowledgeChunkMatch> rankChunks({
     required String query,
     required List<Map<String, Object?>> rows,
     int topK = 4,
-    double minScore = 0.4,
+    double minScore = 0.1,
   }) {
     if (rows.isEmpty) return const [];
 
     final queryTokens = tokenize(query);
     final uniqueQueryTokens = queryTokens.toSet();
     final lowerQuery = query.trim().toLowerCase();
-    if (uniqueQueryTokens.isEmpty && lowerQuery.length < 4) {
+    final isOverviewQuery = _overviewIntentRe.hasMatch(lowerQuery);
+    if (uniqueQueryTokens.isEmpty && lowerQuery.length < 4 && !isOverviewQuery) {
       return const [];
     }
 
@@ -210,7 +217,8 @@ class KnowledgeService {
           final tf = freq[qt] ?? 0;
           if (tf == 0) continue;
           final df = docFreq[qt] ?? 0;
-          final idf = math.log(((n - df + 0.5) / (df + 0.5)) + 1.0);
+          // Smoothed IDF that stays strongly positive even when n == 1.
+          final idf = math.log(1.0 + (n + 1.0) / (df + 0.5));
           final denom = tf + k1 * (1.0 - b + b * (dl / avgDl));
           score += idf * ((tf * (k1 + 1.0)) / denom);
         }
@@ -227,6 +235,22 @@ class KnowledgeService {
           ),
         );
       }
+    }
+
+    if (scored.isEmpty && isOverviewQuery) {
+      final opening = rows
+          .map(
+            (row) => KnowledgeChunkMatch(
+              documentId: row['DocumentId'] as String,
+              fileName: row['FileName'] as String,
+              chunkIndex: row['ChunkIndex'] as int,
+              content: row['Content'] as String,
+              score: 0.5,
+            ),
+          )
+          .toList()
+        ..sort((a, b) => a.chunkIndex.compareTo(b.chunkIndex));
+      return opening.take(topK).toList();
     }
 
     scored.sort((a, b) {

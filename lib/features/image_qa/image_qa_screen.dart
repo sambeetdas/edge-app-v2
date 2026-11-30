@@ -8,8 +8,16 @@ import 'package:image_picker/image_picker.dart';
 import '../../core/utils/formatters.dart';
 import '../../core/widgets/structured_response_card.dart';
 import '../../data/services/agent_service.dart';
+import '../../engine/models/chat_models.dart';
 import '../../providers/app_providers.dart';
 import '../../providers/model_loader_helper.dart';
+
+class _ScanTurn {
+  final String question;
+  String answer = '';
+
+  _ScanTurn({required this.question});
+}
 
 class ImageQaScreen extends ConsumerStatefulWidget {
   const ImageQaScreen({super.key});
@@ -23,7 +31,7 @@ class _ImageQaScreenState extends ConsumerState<ImageQaScreen> {
   final _questionCtrl = TextEditingController();
   File? _selectedImage;
   String? _ocrText;
-  String _answer = '';
+  final List<_ScanTurn> _turns = [];
   bool _isAsking = false;
   bool _isScanning = false;
   String? _error;
@@ -46,7 +54,7 @@ class _ImageQaScreenState extends ConsumerState<ImageQaScreen> {
       setState(() {
         _selectedImage = file;
         _ocrText = null;
-        _answer = '';
+        _turns.clear();
         _error = null;
         _isScanning = true;
       });
@@ -71,39 +79,86 @@ class _ImageQaScreenState extends ConsumerState<ImageQaScreen> {
     final file = _selectedImage;
     final question = _questionCtrl.text.trim();
     if (file == null || question.isEmpty || _isAsking) return;
+    FocusScope.of(context).unfocus();
 
     setState(() {
       _isAsking = true;
-      _answer = '';
       _error = null;
     });
 
     try {
       await ensureModelLoadedFromWidget(ref);
-      final info = await ref.read(modelManagerProvider).getDownloadedModel();
+      final ocrText =
+          _ocrText ?? await ref.read(visionEngineProvider).extractText(file);
+      if (ocrText.trim().isEmpty) {
+        if (mounted) {
+          setState(() {
+            _error =
+                'No readable text was detected in this image. Try a clearer photo.';
+            _isAsking = false;
+          });
+        }
+        return;
+      }
+
+      _questionCtrl.clear();
+      final turn = _ScanTurn(question: question);
+      setState(() {
+        _ocrText = ocrText;
+        _turns.add(turn);
+      });
+
+      final historyMessages = <ChatMessage>[];
+      final priorTurns = _turns.length > 1
+          ? _turns.sublist(
+              (_turns.length - 5).clamp(0, _turns.length - 1),
+              _turns.length - 1,
+            )
+          : const <_ScanTurn>[];
+      for (final t in priorTurns) {
+        historyMessages.add(ChatMessage(role: ChatRole.user, content: t.question));
+        if (t.answer.isNotEmpty) {
+          historyMessages.add(
+            ChatMessage(role: ChatRole.assistant, content: t.answer),
+          );
+        }
+      }
+      historyMessages.add(ChatMessage(role: ChatRole.user, content: question));
+
+      final request = ChatRequest(
+        systemPrompt:
+            'You are Edged Scan, an offline image text assistant. '
+            'Answer the user\'s question directly using the extracted OCR text below '
+            '(whether it is a note, visiting card, document, screenshot, sign, or receipt) '
+            'using ONLY these plain-text sections (no markdown #, **, or code blocks):\n\n'
+            'SUMMARY:\n'
+            '<1-2 concise sentences answering the question>\n\n'
+            'DETAILS:\n'
+            '• <Key: Value or concise fact>\n\n'
+            'Extracted OCR Text:\n$ocrText',
+        messages: historyMessages,
+        temperature: 0.2,
+        maxTokens: 512,
+      );
 
       final sb = StringBuffer();
       int lastUiMs = DateTime.now().millisecondsSinceEpoch;
 
-      await for (final token in ref.read(visionEngineProvider).askAboutImage(
-            imageFile: file,
-            question: question,
-            mmProjPath: info?.mmProjPath,
-            preExtractedText: _ocrText,
-          )) {
+      await for (final token
+          in ref.read(chatEngineProvider).generateStream(request)) {
         sb.write(token);
         final nowMs = DateTime.now().millisecondsSinceEpoch;
         if (nowMs - lastUiMs >= 80) {
           lastUiMs = nowMs;
           if (mounted) {
-            setState(() => _answer = Formatters.stripMarkdown(sb.toString()));
+            setState(() => turn.answer = Formatters.stripMarkdown(sb.toString()));
           }
         }
       }
 
       if (mounted) {
         setState(() {
-          _answer = Formatters.stripMarkdown(sb.toString());
+          turn.answer = Formatters.stripMarkdown(sb.toString());
           _isAsking = false;
         });
       }
@@ -115,31 +170,6 @@ class _ImageQaScreenState extends ConsumerState<ImageQaScreen> {
         });
       }
     }
-  }
-
-  Future<void> _continueInChat() async {
-    final history = ref.read(chatHistoryServiceProvider);
-    final q = _questionCtrl.text.trim();
-    final session = await history.createSession(
-      title: q.isNotEmpty
-          ? 'Scan: ${q.length > 32 ? '${q.substring(0, 32)}…' : q}'
-          : 'Scan Follow-up',
-    );
-    final ocr = (_ocrText ?? '').trim();
-    final clippedOcr = ocr.length > 1600 ? '${ocr.substring(0, 1600)}…' : ocr;
-    await history.addMessage(
-      sessionId: session.id,
-      role: 'user',
-      content: 'Scanned image text (OCR):\n$clippedOcr\n\nQuestion: $q',
-    );
-    await history.addMessage(
-      sessionId: session.id,
-      role: 'assistant',
-      content: _answer,
-    );
-    ref.read(dataRefreshProvider.notifier).bump();
-    if (!mounted) return;
-    context.push('/chat/${session.id}');
   }
 
   Future<void> _sendScanToAgent() async {
@@ -205,7 +235,22 @@ class _ImageQaScreenState extends ConsumerState<ImageQaScreen> {
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
     return Scaffold(
-      appBar: AppBar(title: const Text('Scan & Image OCR')),
+      appBar: AppBar(
+        title: const Text('Scan & Image OCR'),
+        actions: [
+          if (_turns.isNotEmpty)
+            IconButton(
+              tooltip: 'Clear Q&A thread',
+              icon: const Icon(Icons.delete_sweep_outlined),
+              onPressed: _isAsking
+                  ? null
+                  : () => setState(() {
+                        _turns.clear();
+                        _error = null;
+                      }),
+            ),
+        ],
+      ),
       body: ListView(
         padding: const EdgeInsets.all(16),
         children: [
@@ -311,49 +356,74 @@ class _ImageQaScreenState extends ConsumerState<ImageQaScreen> {
               ],
             ),
           ],
+          if (_turns.isNotEmpty) ...[
+            const SizedBox(height: 18),
+            for (var i = 0; i < _turns.length; i++) ...[
+              Align(
+                alignment: Alignment.centerRight,
+                child: Container(
+                  constraints: BoxConstraints(
+                    maxWidth: MediaQuery.sizeOf(context).width * 0.82,
+                  ),
+                  margin: const EdgeInsets.only(bottom: 10),
+                  padding: const EdgeInsets.symmetric(
+                    horizontal: 14,
+                    vertical: 10,
+                  ),
+                  decoration: BoxDecoration(
+                    color: theme.colorScheme.primaryContainer,
+                    borderRadius: BorderRadius.circular(16),
+                  ),
+                  child: Text(
+                    _turns[i].question,
+                    style: theme.textTheme.bodyMedium?.copyWith(
+                      color: theme.colorScheme.onPrimaryContainer,
+                      fontWeight: FontWeight.w500,
+                    ),
+                  ),
+                ),
+              ),
+              StructuredResponseCard(
+                title: 'Scan Result',
+                icon: Icons.document_scanner_outlined,
+                text: _turns[i].answer.isEmpty ? 'Thinking…' : _turns[i].answer,
+                footer: (i == _turns.length - 1 &&
+                        _ocrText != null &&
+                        _ocrText!.isNotEmpty)
+                    ? OutlinedButton.icon(
+                        onPressed: _isAsking ? null : _sendScanToAgent,
+                        icon: const Icon(Icons.smart_toy_outlined, size: 18),
+                        label: const Text('Send to Agent'),
+                      )
+                    : null,
+              ),
+              const SizedBox(height: 14),
+            ],
+          ],
           const SizedBox(height: 16),
           TextField(
             controller: _questionCtrl,
             minLines: 2,
             maxLines: 4,
-            decoration: const InputDecoration(
-              hintText: 'Ask a question about this image...',
+            decoration: InputDecoration(
+              hintText: _turns.isEmpty
+                  ? 'Ask a question about this image...'
+                  : 'Ask a follow-up question about this scan...',
             ),
           ),
           const SizedBox(height: 12),
           FilledButton.icon(
             onPressed: (_selectedImage == null || _isAsking) ? null : _ask,
             icon: Icon(_isAsking ? Icons.hourglass_top : Icons.search_rounded),
-            label: Text(_isAsking ? 'Analyzing…' : 'Ask About Image'),
+            label: Text(
+              _isAsking
+                  ? 'Analyzing…'
+                  : (_turns.isEmpty ? 'Ask About Image' : 'Ask Follow-up'),
+            ),
           ),
           if (_error != null) ...[
             const SizedBox(height: 12),
             Text(_error!, style: TextStyle(color: theme.colorScheme.error)),
-          ],
-          if (_answer.isNotEmpty) ...[
-            const SizedBox(height: 18),
-            StructuredResponseCard(
-              title: 'Scan Result',
-              icon: Icons.document_scanner_outlined,
-              text: _answer,
-              footer: Wrap(
-                spacing: 8,
-                runSpacing: 8,
-                children: [
-                  FilledButton.tonalIcon(
-                    onPressed: _isAsking ? null : _continueInChat,
-                    icon: const Icon(Icons.forum_outlined, size: 18),
-                    label: const Text('Continue in Chat'),
-                  ),
-                  if (_ocrText != null && _ocrText!.isNotEmpty)
-                    OutlinedButton.icon(
-                      onPressed: _isAsking ? null : _sendScanToAgent,
-                      icon: const Icon(Icons.smart_toy_outlined, size: 18),
-                      label: const Text('Send to Agent'),
-                    ),
-                ],
-              ),
-            ),
           ],
         ],
       ),

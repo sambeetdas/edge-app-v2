@@ -60,6 +60,7 @@ class _ChatListScreenState extends ConsumerState<ChatListScreen> {
       SnackBar(
         content: Text('Deleted "${session.title}"'),
         duration: const Duration(seconds: 4),
+        showCloseIcon: true,
         action: SnackBarAction(
           label: 'Undo',
           onPressed: () {
