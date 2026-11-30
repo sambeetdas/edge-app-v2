@@ -184,6 +184,9 @@ class ProactiveService {
       where: 'Id = ?',
       whereArgs: [id],
     );
+    if (completed && !kIsWeb && Platform.isAndroid) {
+      await Workmanager().cancelByUniqueName('$_reminderTaskPrefix$id');
+    }
   }
 
   Future<void> deleteReminder(String id) async {

@@ -210,6 +210,7 @@ class _ProactiveScreenState extends ConsumerState<ProactiveScreen> {
 
   @override
   Widget build(BuildContext context) {
+    ref.listen<int>(dataRefreshProvider, (_, __) => _loadReminders());
     final theme = Theme.of(context);
 
     return Scaffold(

@@ -145,7 +145,9 @@ class _DocumentQaScreenState extends ConsumerState<DocumentQaScreen> {
 
       if (matches.isEmpty) {
         setState(() {
-          _error = 'No indexed content found. Upload a document first.';
+          _error = _docs.isEmpty
+              ? 'No indexed documents yet. Upload a document first.'
+              : 'No relevant excerpts matched your question in the indexed documents.';
           _isAsking = false;
         });
         return;
@@ -288,12 +290,14 @@ class _DocumentQaScreenState extends ConsumerState<DocumentQaScreen> {
       role: 'assistant',
       content: _answer,
     );
+    ref.read(dataRefreshProvider.notifier).bump();
     if (!mounted) return;
     context.push('/chat/${session.id}');
   }
 
   @override
   Widget build(BuildContext context) {
+    ref.listen<int>(dataRefreshProvider, (_, __) => _loadDocs());
     final theme = Theme.of(context);
 
     return Scaffold(

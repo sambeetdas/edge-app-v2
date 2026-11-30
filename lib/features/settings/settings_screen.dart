@@ -134,16 +134,37 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
     if (_backupBusy) return;
     setState(() => _backupBusy = true);
     try {
-      final result = await ref.read(backupServiceProvider).exportBackup();
-      if (!mounted) return;
-      ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(
-          content: Text(
-            'Backup saved (${result.recordCount} items) to ${result.path}',
+      if (Platform.isAndroid) {
+        final built = await ref.read(backupServiceProvider).buildBackupJson();
+        final savedName = await _deviceChannel.invokeMethod<String>(
+          'saveDocument',
+          {
+            'fileName': built.fileName,
+            'mimeType': 'application/json',
+            'content': built.json,
+          },
+        );
+        if (!mounted || savedName == null) return;
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(
+            content: Text(
+              'Backup saved (${built.recordCount} items) as $savedName',
+            ),
+            duration: const Duration(seconds: 4),
           ),
-          duration: const Duration(seconds: 5),
-        ),
-      );
+        );
+      } else {
+        final result = await ref.read(backupServiceProvider).exportBackup();
+        if (!mounted) return;
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(
+            content: Text(
+              'Backup saved (${result.recordCount} items) to ${result.path}',
+            ),
+            duration: const Duration(seconds: 5),
+          ),
+        );
+      }
     } catch (e) {
       if (!mounted) return;
       ScaffoldMessenger.of(context).showSnackBar(
@@ -187,6 +208,7 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
       final restoredCount =
           await ref.read(backupServiceProvider).importBackupJson(jsonString);
       await _loadSettings();
+      ref.read(dataRefreshProvider.notifier).bump();
       if (!mounted) return;
       ScaffoldMessenger.of(context).showSnackBar(
         SnackBar(

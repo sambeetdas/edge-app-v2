@@ -44,6 +44,9 @@ class _ChatScreenState extends ConsumerState<ChatScreen> {
 
   @override
   void dispose() {
+    if (_isGenerating) {
+      ref.read(chatEngineProvider).stopGeneration();
+    }
     _thinkingTimer?.cancel();
     _timeoutTimer?.cancel();
     _inputController.dispose();
@@ -77,7 +80,7 @@ class _ChatScreenState extends ConsumerState<ChatScreen> {
           );
         _isLoading = false;
       });
-      _scrollToBottom();
+      _scrollToBottom(force: true);
     } catch (e) {
       if (!mounted) return;
       setState(() {
@@ -87,15 +90,16 @@ class _ChatScreenState extends ConsumerState<ChatScreen> {
     }
   }
 
-  void _scrollToBottom() {
+  void _scrollToBottom({bool force = false}) {
     WidgetsBinding.instance.addPostFrameCallback((_) {
-      if (_scrollController.hasClients) {
-        _scrollController.animateTo(
-          _scrollController.position.maxScrollExtent,
-          duration: const Duration(milliseconds: 220),
-          curve: Curves.easeOut,
-        );
-      }
+      if (!_scrollController.hasClients) return;
+      final pos = _scrollController.position;
+      if (!force && (pos.maxScrollExtent - pos.pixels) > 140) return;
+      _scrollController.animateTo(
+        pos.maxScrollExtent,
+        duration: const Duration(milliseconds: 200),
+        curve: Curves.easeOut,
+      );
     });
   }
 
@@ -103,32 +107,46 @@ class _ChatScreenState extends ConsumerState<ChatScreen> {
     final text = _inputController.text.trim();
     if (text.isEmpty || _isGenerating) return;
 
-    _inputController.clear();
     final history = ref.read(chatHistoryServiceProvider);
+    final ({String id, DateTime timestamp}) saved;
+    try {
+      final userMsg = await history.addMessage(
+        sessionId: widget.sessionId,
+        role: 'user',
+        content: text,
+      );
+      saved = (id: userMsg.id, timestamp: userMsg.timestamp);
+    } catch (e) {
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(content: Text('Could not save message: $e')),
+        );
+      }
+      return;
+    }
 
-    final userMsg = await history.addMessage(
-      sessionId: widget.sessionId,
-      role: 'user',
-      content: text,
-    );
+    _inputController.clear();
 
     if (_bubbles.isEmpty) {
       final autoTitle =
           text.length > 40 ? '${text.substring(0, 40)}...' : text;
       await history.updateSessionTitle(widget.sessionId, autoTitle);
       _title = autoTitle;
+      ref.read(dataRefreshProvider.notifier).bump();
     }
 
+    if (!mounted) return;
     setState(() {
       _bubbles.add(
         ChatBubbleModel(
-          id: userMsg.id,
+          id: saved.id,
           isUser: true,
           content: text,
-          timestamp: userMsg.timestamp,
+          timestamp: saved.timestamp,
         ),
       );
     });
+    _scrollToBottom(force: true);
 
     await _streamAssistantReply();
   }
@@ -220,11 +238,14 @@ class _ChatScreenState extends ConsumerState<ChatScreen> {
     });
 
     bool timedOut = false;
-    _timeoutTimer?.cancel();
-    _timeoutTimer = Timer(const Duration(seconds: 120), () {
-      timedOut = true;
-      ref.read(chatEngineProvider).stopGeneration();
-    });
+    void resetInactivityTimer() {
+      _timeoutTimer?.cancel();
+      _timeoutTimer = Timer(const Duration(seconds: 45), () {
+        timedOut = true;
+        ref.read(chatEngineProvider).stopGeneration();
+      });
+    }
+    resetInactivityTimer();
 
     final sb = StringBuffer();
     final speechBuffer = StringBuffer();
@@ -235,6 +256,7 @@ class _ChatScreenState extends ConsumerState<ChatScreen> {
     try {
       await for (final token
           in ref.read(chatEngineProvider).generateStream(request)) {
+        resetInactivityTimer();
         sb.write(token);
         tokenCount++;
         if (_voiceReplyEnabled) {
@@ -317,13 +339,15 @@ class _ChatScreenState extends ConsumerState<ChatScreen> {
     } finally {
       _thinkingTimer?.cancel();
       _timeoutTimer?.cancel();
+      if (mounted && _isGenerating) {
+        setState(() => _isGenerating = false);
+      }
     }
   }
 
   void _stopGeneration() {
     ref.read(chatEngineProvider).stopGeneration();
     ref.read(voiceServiceProvider).stopSpeaking();
-    setState(() => _isGenerating = false);
   }
 
   Future<void> _toggleListening() async {

@@ -333,5 +333,37 @@ void main() {
       expect(events.length, 1);
       expect(events.first.actionUrl, startsWith('mailto:taro.tanaka@tokyolabs.jp'));
     });
+
+    test('KnowledgeService.rankChunks uses BM25 IDF, plural stemmer, and minScore cutoff',
+        () {
+      expect(KnowledgeService.stem('invoices'), 'invoice');
+      expect(KnowledgeService.stem('policies'), 'policy');
+      expect(KnowledgeService.stem('boxes'), 'box');
+
+      final rows = <Map<String, Object?>>[
+        {
+          'DocumentId': 'd1',
+          'FileName': 'billing.pdf',
+          'ChunkIndex': 1,
+          'Content': 'All monthly invoice payments are due within 15 days.',
+        },
+        {
+          'DocumentId': 'd2',
+          'FileName': 'hr.pdf',
+          'ChunkIndex': 1,
+          'Content': 'Annual vacation policy allows 20 paid leave days.',
+        },
+      ];
+
+      final hit = KnowledgeService.rankChunks(query: 'invoices due', rows: rows);
+      expect(hit.length, 1);
+      expect(hit.first.fileName, 'billing.pdf');
+
+      final miss = KnowledgeService.rankChunks(
+        query: 'quantum cryptography',
+        rows: rows,
+      );
+      expect(miss, isEmpty);
+    });
   });
 }

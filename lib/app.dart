@@ -91,13 +91,34 @@ GoRouter createAppRouter({String initialLocation = '/loading'}) => GoRouter(
   ],
 );
 
-class EdgedApp extends ConsumerWidget {
+class EdgedApp extends ConsumerStatefulWidget {
   final GoRouter? router;
 
   const EdgedApp({super.key, this.router});
 
   @override
-  Widget build(BuildContext context, WidgetRef ref) {
+  ConsumerState<EdgedApp> createState() => _EdgedAppState();
+}
+
+class _EdgedAppState extends ConsumerState<EdgedApp> {
+  late final GoRouter _router;
+
+  @override
+  void initState() {
+    super.initState();
+    _router = widget.router ?? createAppRouter();
+  }
+
+  @override
+  void dispose() {
+    if (widget.router == null) {
+      _router.dispose();
+    }
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
     final themeMode = ref.watch(themeModeProvider);
     return MaterialApp.router(
       title: 'Edged',
@@ -105,7 +126,7 @@ class EdgedApp extends ConsumerWidget {
       theme: AppTheme.light(),
       darkTheme: AppTheme.dark(),
       themeMode: themeMode,
-      routerConfig: router ?? createAppRouter(),
+      routerConfig: _router,
     );
   }
 }

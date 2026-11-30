@@ -20,7 +20,10 @@ import java.io.ByteArrayOutputStream
 class MainActivity : FlutterFragmentActivity() {
     private val deviceChannel = "com.edgedai.app/device"
     private val pickDocRequestCode = 4103
+    private val saveDocRequestCode = 4104
     private var pendingDocResult: MethodChannel.Result? = null
+    private var pendingSaveResult: MethodChannel.Result? = null
+    private var pendingSaveContent: String? = null
 
     override fun configureFlutterEngine(flutterEngine: FlutterEngine) {
         super.configureFlutterEngine(flutterEngine)
@@ -62,6 +65,23 @@ class MainActivity : FlutterFragmentActivity() {
                             type = "*/*"
                         }
                         startActivityForResult(intent, pickDocRequestCode)
+                    }
+                    "saveDocument" -> {
+                        if (pendingSaveResult != null) {
+                            result.error("already_active", "Save dialog is already open.", null)
+                            return@setMethodCallHandler
+                        }
+                        val fileName = call.argument<String>("fileName") ?: "edged_backup.json"
+                        val mimeType = call.argument<String>("mimeType") ?: "application/json"
+                        val content = call.argument<String>("content") ?: ""
+                        pendingSaveResult = result
+                        pendingSaveContent = content
+                        val intent = Intent(Intent.ACTION_CREATE_DOCUMENT).apply {
+                            addCategory(Intent.CATEGORY_OPENABLE)
+                            type = mimeType
+                            putExtra(Intent.EXTRA_TITLE, fileName)
+                        }
+                        startActivityForResult(intent, saveDocRequestCode)
                     }
                     "insertCalendarEvent" -> {
                         try {
@@ -133,6 +153,32 @@ class MainActivity : FlutterFragmentActivity() {
 
     override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {
         super.onActivityResult(requestCode, resultCode, data)
+        if (requestCode == saveDocRequestCode) {
+            val callback = pendingSaveResult ?: return
+            val content = pendingSaveContent ?: ""
+            pendingSaveResult = null
+            pendingSaveContent = null
+            if (resultCode != Activity.RESULT_OK || data?.data == null) {
+                callback.success(null)
+                return
+            }
+            val uri = data.data!!
+            Thread {
+                try {
+                    contentResolver.openOutputStream(uri)?.use { out ->
+                        out.write(content.toByteArray(Charsets.UTF_8))
+                        out.flush()
+                    } ?: throw java.io.IOException("Unable to open destination file.")
+                    val name = queryDisplayName(uri) ?: "edged_backup.json"
+                    runOnUiThread { callback.success(name) }
+                } catch (e: Exception) {
+                    runOnUiThread {
+                        callback.error("save_doc_error", e.message ?: "Save failed", null)
+                    }
+                }
+            }.start()
+            return
+        }
         if (requestCode != pickDocRequestCode) return
 
         val callback = pendingDocResult ?: return

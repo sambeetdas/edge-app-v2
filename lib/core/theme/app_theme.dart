@@ -1,5 +1,4 @@
 import 'package:flutter/material.dart';
-import 'package:google_fonts/google_fonts.dart';
 import 'app_colors.dart';
 
 class AppTheme {
@@ -54,7 +53,7 @@ class AppTheme {
   }
 
   static ThemeData _applySharedStyling(ThemeData base, {required bool isDark}) {
-    final rawTextTheme = GoogleFonts.openSansTextTheme(base.textTheme);
+    final rawTextTheme = base.textTheme;
     final textTheme = rawTextTheme.copyWith(
       headlineSmall: rawTextTheme.headlineSmall?.copyWith(
         fontSize: 25,

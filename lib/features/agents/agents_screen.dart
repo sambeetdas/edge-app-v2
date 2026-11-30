@@ -97,6 +97,7 @@ class _AgentsScreenState extends ConsumerState<AgentsScreen> {
 
   @override
   Widget build(BuildContext context) {
+    ref.listen<int>(dataRefreshProvider, (_, __) => _loadCustom());
     final theme = Theme.of(context);
     final all = [...AgentService.builtInAgents, ..._customAgents];
     final categories = ['All', ...{for (final a in all) a.category}];

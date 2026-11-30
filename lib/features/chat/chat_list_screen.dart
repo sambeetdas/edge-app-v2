@@ -47,13 +47,42 @@ class _ChatListScreenState extends ConsumerState<ChatListScreen> {
     _loadSessions();
   }
 
-  Future<void> _deleteSession(String id) async {
-    await ref.read(chatHistoryServiceProvider).deleteSession(id);
-    _loadSessions();
+  Future<void> _deleteSessionWithUndo(ChatSessionEntity session) async {
+    final originalIndex = _sessions.indexWhere((s) => s.id == session.id);
+    if (originalIndex < 0) return;
+
+    setState(() => _sessions.removeAt(originalIndex));
+
+    var undone = false;
+    final messenger = ScaffoldMessenger.of(context);
+    messenger.hideCurrentSnackBar();
+    final controller = messenger.showSnackBar(
+      SnackBar(
+        content: Text('Deleted "${session.title}"'),
+        duration: const Duration(seconds: 4),
+        action: SnackBarAction(
+          label: 'Undo',
+          onPressed: () {
+            undone = true;
+            if (!mounted) return;
+            setState(() {
+              final idx = originalIndex.clamp(0, _sessions.length);
+              _sessions.insert(idx, session);
+            });
+          },
+        ),
+      ),
+    );
+
+    await controller.closed;
+    if (!undone) {
+      await ref.read(chatHistoryServiceProvider).deleteSession(session.id);
+    }
   }
 
   @override
   Widget build(BuildContext context) {
+    ref.listen<int>(dataRefreshProvider, (_, __) => _loadSessions());
     final tier = ref.watch(activeModelTierProvider);
 
     return Scaffold(
@@ -81,12 +110,19 @@ class _ChatListScreenState extends ConsumerState<ChatListScreen> {
       body: _loading
           ? const Center(child: CircularProgressIndicator())
           : _sessions.isEmpty
-              ? Center(
-                  child: Padding(
-                    padding: const EdgeInsets.all(32),
-                    child: Column(
-                      mainAxisSize: MainAxisSize.min,
-                      children: [
+              ? RefreshIndicator(
+                  onRefresh: _loadSessions,
+                  child: ListView(
+                    physics: const AlwaysScrollableScrollPhysics(),
+                    children: [
+                      SizedBox(
+                        height: MediaQuery.sizeOf(context).height * 0.65,
+                        child: Center(
+                          child: Padding(
+                            padding: const EdgeInsets.all(32),
+                            child: Column(
+                              mainAxisSize: MainAxisSize.min,
+                              children: [
                         Container(
                           width: 84,
                           height: 84,
@@ -132,6 +168,10 @@ class _ChatListScreenState extends ConsumerState<ChatListScreen> {
                         ),
                       ],
                     ),
+                  ),
+                ),
+                      ),
+                    ],
                   ),
                 )
               : Column(
@@ -199,7 +239,7 @@ class _ChatListScreenState extends ConsumerState<ChatListScreen> {
                             color: Colors.white,
                           ),
                         ),
-                        onDismissed: (_) => _deleteSession(s.id),
+                        onDismissed: (_) => _deleteSessionWithUndo(s),
                         child: Card(
                           child: ListTile(
                             contentPadding: const EdgeInsets.symmetric(

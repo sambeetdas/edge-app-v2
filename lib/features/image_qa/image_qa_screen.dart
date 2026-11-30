@@ -137,6 +137,7 @@ class _ImageQaScreenState extends ConsumerState<ImageQaScreen> {
       role: 'assistant',
       content: _answer,
     );
+    ref.read(dataRefreshProvider.notifier).bump();
     if (!mounted) return;
     context.push('/chat/${session.id}');
   }

@@ -24,7 +24,8 @@ class ChatEngine {
   PromptFormat _promptFormat = PromptFormat.chatML;
   bool _suppressThinkingMode = false;
   ModelOptions _options = ModelOptions.defaults;
-  bool _isCancelled = false;
+  int _generationEpoch = 0;
+  int _cancelledEpoch = 0;
 
   // Single-flight mutex ensuring only one inference/load/unload runs at a time.
   Future<void> _lock = Future.value();
@@ -119,7 +120,7 @@ class ChatEngine {
   }
 
   void stopGeneration() {
-    _isCancelled = true;
+    _cancelledEpoch = _generationEpoch;
     if (_llamaController != null) {
       _llamaController!.stop().catchError((_) {});
     } else if (_nativeBackendAvailable) {
@@ -178,59 +179,73 @@ class ChatEngine {
   }
 
   /// Streams generated tokens while holding back potential partial anti-prompt sequences.
+  /// Serialized through the single-flight lock so concurrent callers never
+  /// interleave or corrupt native llama.cpp context memory.
   Stream<String> generateStream(ChatRequest request) async* {
-    if (!_isLoaded) {
-      throw StateError('No model is loaded.');
-    }
-
-    _isCancelled = false;
-    final safeRequest = trimRequestToContext(request);
-    final formattedPrompt = _promptFormat.formatPrompt(
-      systemPrompt: safeRequest.systemPrompt,
-      messages: safeRequest.messages,
-      suppressThinkingMode: _suppressThinkingMode,
-    );
-
-    final antiPrompts = _promptFormat.antiPrompts;
-    final maxAntiLen = antiPrompts.fold<int>(
-      0,
-      (max, s) => s.length > max ? s.length : max,
-    );
-
-    final buffer = StringBuffer();
-    final rawStream = _nativeBackendAvailable
-        ? _streamNativeLlama(formattedPrompt, safeRequest)
-        : _streamLocalFallback(safeRequest);
-
-    await for (final token in rawStream) {
-      if (_isCancelled) break;
-      buffer.write(token);
-
-      final current = buffer.toString();
-      final stopHit = _findFirstAntiPrompt(current, antiPrompts);
-      if (stopHit != null) {
-        final clean = current.substring(0, stopHit);
-        if (clean.isNotEmpty) yield clean;
-        return;
+    final prevLock = _lock;
+    final release = Completer<void>();
+    _lock = release.future;
+    try {
+      await prevLock;
+      if (!_isLoaded) {
+        throw StateError('No model is loaded.');
       }
 
-      if (current.length > maxAntiLen) {
-        final safeEnd = current.length - maxAntiLen;
-        final safePart = current.substring(0, safeEnd);
-        final remainder = current.substring(safeEnd);
-        buffer
-          ..clear()
-          ..write(remainder);
-        yield safePart;
-      }
-    }
+      final myEpoch = ++_generationEpoch;
+      bool isCancelled() => _cancelledEpoch >= myEpoch;
 
-    if (!_isCancelled && buffer.isNotEmpty) {
-      var tail = buffer.toString();
-      for (final anti in antiPrompts) {
-        tail = tail.replaceAll(anti, '');
+      final safeRequest = trimRequestToContext(request);
+      final formattedPrompt = _promptFormat.formatPrompt(
+        systemPrompt: safeRequest.systemPrompt,
+        messages: safeRequest.messages,
+        suppressThinkingMode: _suppressThinkingMode,
+      );
+
+      final antiPrompts = _promptFormat.antiPrompts;
+      final maxAntiLen = antiPrompts.fold<int>(
+        0,
+        (max, s) => s.length > max ? s.length : max,
+      );
+
+      final buffer = StringBuffer();
+      final rawStream = _nativeBackendAvailable
+          ? _streamNativeLlama(formattedPrompt, safeRequest, isCancelled)
+          : _streamLocalFallback(safeRequest, isCancelled);
+
+      await for (final token in rawStream) {
+        if (isCancelled()) break;
+        buffer.write(token);
+
+        final current = buffer.toString();
+        final stopHit = _findFirstAntiPrompt(current, antiPrompts);
+        if (stopHit != null) {
+          final clean = current.substring(0, stopHit);
+          if (clean.isNotEmpty) yield clean;
+          return;
+        }
+
+        if (current.length > maxAntiLen) {
+          final safeEnd = current.length - maxAntiLen;
+          final safePart = current.substring(0, safeEnd);
+          final remainder = current.substring(safeEnd);
+          buffer
+            ..clear()
+            ..write(remainder);
+          yield safePart;
+        }
       }
-      if (tail.isNotEmpty) yield tail;
+
+      if (!isCancelled() && buffer.isNotEmpty) {
+        var tail = buffer.toString();
+        for (final anti in antiPrompts) {
+          tail = tail.replaceAll(anti, '');
+        }
+        if (tail.isNotEmpty) yield tail;
+      }
+    } finally {
+      if (!release.isCompleted) {
+        release.complete();
+      }
     }
   }
 
@@ -248,6 +263,7 @@ class ChatEngine {
   Stream<String> _streamNativeLlama(
     String formattedPrompt,
     ChatRequest request,
+    bool Function() isCancelled,
   ) async* {
     final controller = _llamaController;
     if (controller != null) {
@@ -273,7 +289,7 @@ class ChatEngine {
     });
 
     await for (final event in tokenChannel.receiveBroadcastStream()) {
-      if (_isCancelled) break;
+      if (isCancelled()) break;
       if (event is String) {
         yield event;
       } else if (event == null) {
@@ -284,7 +300,10 @@ class ChatEngine {
 
   /// Offline deterministic token streamer used when native llama.cpp AAR/XCFramework
   /// is not yet linked into the runner, so all UI flows, games, skills, and Q&A work.
-  Stream<String> _streamLocalFallback(ChatRequest request) async* {
+  Stream<String> _streamLocalFallback(
+    ChatRequest request,
+    bool Function() isCancelled,
+  ) async* {
     final lastUser = request.messages
         .lastWhere(
           (m) => m.role == ChatRole.user,
@@ -296,7 +315,7 @@ class ChatEngine {
     final reply = _buildOfflineFallbackReply(request.systemPrompt ?? '', lastUser);
     final words = reply.split(' ');
     for (var i = 0; i < words.length; i++) {
-      if (_isCancelled) break;
+      if (isCancelled()) break;
       await Future.delayed(const Duration(milliseconds: 22));
       yield i == 0 ? words[i] : ' ${words[i]}';
     }

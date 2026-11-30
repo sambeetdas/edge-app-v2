@@ -1,5 +1,7 @@
-import 'dart:typed_data';
+import 'dart:isolate';
+import 'dart:math' as math;
 
+import 'package:flutter/foundation.dart';
 import 'package:uuid/uuid.dart';
 
 import '../database/app_database.dart';
@@ -77,9 +79,12 @@ class KnowledgeService {
     required String fileName,
     required Uint8List bytes,
   }) async {
-    final chunks = _docService.extractChunksFromBytes(
-      fileName: fileName,
-      bytes: bytes,
+    // Run heavy PDF/DOCX extraction off the UI thread to prevent jank.
+    final chunks = await Isolate.run(
+      () => DocumentService().extractChunksFromBytes(
+        fileName: fileName,
+        bytes: bytes,
+      ),
     );
     final db = await _db.database;
     final docId = _uuid.v4();
@@ -93,8 +98,9 @@ class KnowledgeService {
         'ChunkCount': chunks.length,
         'CreatedAt': now.toIso8601String(),
       });
+      final batch = txn.batch();
       for (var i = 0; i < chunks.length; i++) {
-        await txn.insert('KnowledgeChunkEntity', {
+        batch.insert('KnowledgeChunkEntity', {
           'Id': _uuid.v4(),
           'DocumentId': docId,
           'FileName': fileName,
@@ -102,6 +108,7 @@ class KnowledgeService {
           'Content': chunks[i],
         });
       }
+      await batch.commit(noResult: true);
     });
 
     return KnowledgeDocumentEntity(
@@ -132,50 +139,94 @@ class KnowledgeService {
   Future<List<KnowledgeChunkMatch>> searchChunks(
     String query, {
     int topK = 4,
+    double minScore = 0.4,
   }) async {
     final db = await _db.database;
     final rows = await db.query('KnowledgeChunkEntity');
+    return rankChunks(
+      query: query,
+      rows: rows,
+      topK: topK,
+      minScore: minScore,
+    );
+  }
+
+  /// Pure-Dart Okapi BM25 + exact-phrase ranker with conservative plural
+  /// normalization. Returns only chunks meeting [minScore].
+  @visibleForTesting
+  static List<KnowledgeChunkMatch> rankChunks({
+    required String query,
+    required List<Map<String, Object?>> rows,
+    int topK = 4,
+    double minScore = 0.4,
+  }) {
     if (rows.isEmpty) return const [];
 
-    final queryTokens = _tokenize(query);
+    final queryTokens = tokenize(query);
+    final uniqueQueryTokens = queryTokens.toSet();
     final lowerQuery = query.trim().toLowerCase();
+    if (uniqueQueryTokens.isEmpty && lowerQuery.length < 4) {
+      return const [];
+    }
+
+    // Tokenize corpus once and compute document frequencies + average length.
+    final tokenizedDocs = <List<String>>[];
+    final docFreq = <String, int>{};
+    var totalLen = 0;
+
+    for (final row in rows) {
+      final tokens = tokenize(row['Content'] as String);
+      tokenizedDocs.add(tokens);
+      totalLen += tokens.length;
+      for (final term in tokens.toSet()) {
+        docFreq[term] = (docFreq[term] ?? 0) + 1;
+      }
+    }
+
+    final n = rows.length;
+    final avgDl = n > 0 ? (totalLen / n).clamp(1.0, double.infinity) : 1.0;
+    const k1 = 1.2;
+    const b = 0.75;
 
     final scored = <KnowledgeChunkMatch>[];
-    for (final row in rows) {
+    for (var i = 0; i < rows.length; i++) {
+      final row = rows[i];
       final content = row['Content'] as String;
       final lowerContent = content.toLowerCase();
+      final tokens = tokenizedDocs[i];
 
       double score = 0;
       if (lowerQuery.length >= 4 && lowerContent.contains(lowerQuery)) {
-        score += 5.0;
+        score += 3.0;
       }
 
-      if (queryTokens.isNotEmpty) {
-        final contentTokens = _tokenize(content);
+      if (uniqueQueryTokens.isNotEmpty && tokens.isNotEmpty) {
         final freq = <String, int>{};
-        for (final t in contentTokens) {
+        for (final t in tokens) {
           freq[t] = (freq[t] ?? 0) + 1;
         }
-        var matchedTerms = 0;
-        for (final qt in queryTokens) {
-          final count = freq[qt] ?? 0;
-          if (count > 0) {
-            matchedTerms++;
-            score += 1.0 + (count > 3 ? 3 : count) * 0.35;
-          }
+        final dl = tokens.length;
+        for (final qt in uniqueQueryTokens) {
+          final tf = freq[qt] ?? 0;
+          if (tf == 0) continue;
+          final df = docFreq[qt] ?? 0;
+          final idf = math.log(((n - df + 0.5) / (df + 0.5)) + 1.0);
+          final denom = tf + k1 * (1.0 - b + b * (dl / avgDl));
+          score += idf * ((tf * (k1 + 1.0)) / denom);
         }
-        score += (matchedTerms / queryTokens.length) * 2.0;
       }
 
-      scored.add(
-        KnowledgeChunkMatch(
-          documentId: row['DocumentId'] as String,
-          fileName: row['FileName'] as String,
-          chunkIndex: row['ChunkIndex'] as int,
-          content: content,
-          score: score,
-        ),
-      );
+      if (score >= minScore) {
+        scored.add(
+          KnowledgeChunkMatch(
+            documentId: row['DocumentId'] as String,
+            fileName: row['FileName'] as String,
+            chunkIndex: row['ChunkIndex'] as int,
+            content: content,
+            score: score,
+          ),
+        );
+      }
     }
 
     scored.sort((a, b) {
@@ -184,36 +235,33 @@ class KnowledgeService {
       return a.chunkIndex.compareTo(b.chunkIndex);
     });
 
-    final nonZero = scored.where((m) => m.score > 0).take(topK).toList();
-    if (nonZero.isNotEmpty) return nonZero;
     return scored.take(topK).toList();
   }
 
-  List<String> _tokenize(String text) {
+  @visibleForTesting
+  static List<String> tokenize(String text) {
     return RegExp(r'[a-z0-9]{2,}')
         .allMatches(text.toLowerCase())
-        .map((m) => _stem(m.group(0)!))
+        .map((m) => stem(m.group(0)!))
         .where((w) => w.length >= 2 && !_stopWords.contains(w))
         .toList();
   }
 
-  /// Lightweight offline English suffix stemmer so morphological variants
-  /// (e.g. invoices/invoice, summarizing/summary, running/run) match reliably.
-  String _stem(String word) {
-    if (word.length <= 4) return word;
-    if (word.endsWith('ies') && word.length > 5) {
+  /// Conservative English plural normalizer (e.g. invoices -> invoice,
+  /// policies -> policy, boxes -> box) without over-stemming roots.
+  @visibleForTesting
+  static String stem(String word) {
+    if (word.length <= 3) return word;
+    if (word.endsWith('ies') && word.length > 4) {
       return '${word.substring(0, word.length - 3)}y';
     }
-    if (word.endsWith('ing') && word.length > 5) {
-      return word.substring(0, word.length - 3);
-    }
-    if (word.endsWith('ed') && word.length > 4) {
+    if (RegExp(r'(ch|sh|x|z|ss)es$').hasMatch(word) && word.length > 4) {
       return word.substring(0, word.length - 2);
     }
-    if (word.endsWith('es') && word.length > 4) {
-      return word.substring(0, word.length - 2);
-    }
-    if (word.endsWith('s') && !word.endsWith('ss')) {
+    if (word.endsWith('s') &&
+        !word.endsWith('ss') &&
+        !word.endsWith('us') &&
+        !word.endsWith('is')) {
       return word.substring(0, word.length - 1);
     }
     return word;

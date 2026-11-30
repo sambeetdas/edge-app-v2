@@ -113,27 +113,25 @@ final activeModelTierProvider = Provider<ModelTier?>((ref) {
   return ModelTier.getById(info.tierId);
 });
 
+final initialThemeModeProvider = Provider<ThemeMode>((ref) => ThemeMode.dark);
+
 class ThemeModeNotifier extends Notifier<ThemeMode> {
   static const _storage = FlutterSecureStorage();
   static const _keyThemeMode = 'app_theme_mode';
 
-  @override
-  ThemeMode build() {
-    _loadSaved();
+  static Future<ThemeMode> loadSavedThemeMode() async {
+    try {
+      final raw = await _storage.read(key: _keyThemeMode);
+      if (raw == 'dark') return ThemeMode.dark;
+      if (raw == 'light') return ThemeMode.light;
+      if (raw == 'system') return ThemeMode.system;
+    } catch (_) {}
     return ThemeMode.dark;
   }
 
-  Future<void> _loadSaved() async {
-    try {
-      final raw = await _storage.read(key: _keyThemeMode);
-      if (raw == 'dark') {
-        state = ThemeMode.dark;
-      } else if (raw == 'light') {
-        state = ThemeMode.light;
-      } else if (raw == 'system') {
-        state = ThemeMode.system;
-      }
-    } catch (_) {}
+  @override
+  ThemeMode build() {
+    return ref.watch(initialThemeModeProvider);
   }
 
   Future<void> setThemeMode(ThemeMode mode) async {
@@ -146,4 +144,17 @@ class ThemeModeNotifier extends Notifier<ThemeMode> {
 
 final themeModeProvider = NotifierProvider<ThemeModeNotifier, ThemeMode>(
   ThemeModeNotifier.new,
+);
+
+/// Incremented whenever chats, knowledge docs, agents, reminders, or backups
+/// are modified so IndexedStack tabs refresh automatically.
+class DataRefreshNotifier extends Notifier<int> {
+  @override
+  int build() => 0;
+
+  void bump() => state++;
+}
+
+final dataRefreshProvider = NotifierProvider<DataRefreshNotifier, int>(
+  DataRefreshNotifier.new,
 );

@@ -13,10 +13,14 @@ class BackupService {
   final AppDatabase _db;
   final AuthService _auth;
 
+  static const int currentSchemaVersion = 4;
+
   static const _tables = [
     'ChatSessionEntity',
     'ChatMessageEntity',
     'CustomAgentEntity',
+    'AgentRunEntity',
+    'AgentMessageEntity',
     'CustomSkillEntity',
     'KnowledgeDocumentEntity',
     'KnowledgeChunkEntity',
@@ -25,7 +29,8 @@ class BackupService {
 
   BackupService(this._db, this._auth);
 
-  Future<({String path, int recordCount})> exportBackup() async {
+  Future<({String fileName, String json, int recordCount})>
+      buildBackupJson() async {
     final db = await _db.database;
     final data = <String, dynamic>{};
     var count = 0;
@@ -39,7 +44,7 @@ class BackupService {
     final profile = await _auth.getProfile();
     final payload = {
       'app': 'Edged',
-      'schemaVersion': 4,
+      'schemaVersion': currentSchemaVersion,
       'exportedAt': DateTime.now().toUtc().toIso8601String(),
       'profile': {
         'name': profile.name,
@@ -49,17 +54,37 @@ class BackupService {
       'tables': data,
     };
 
-    final dir = await getApplicationDocumentsDirectory();
     final stamp = DateTime.now().millisecondsSinceEpoch;
-    final file = File(p.join(dir.path, 'edged_backup_$stamp.json'));
-    await file.writeAsString(const JsonEncoder.withIndent('  ').convert(payload));
-    return (path: file.path, recordCount: count);
+    return (
+      fileName: 'edged_backup_$stamp.json',
+      json: const JsonEncoder.withIndent('  ').convert(payload),
+      recordCount: count,
+    );
+  }
+
+  Future<({String path, int recordCount})> exportBackup() async {
+    final built = await buildBackupJson();
+    final dir = await getApplicationDocumentsDirectory();
+    final file = File(p.join(dir.path, built.fileName));
+    await file.writeAsString(built.json);
+    return (path: file.path, recordCount: built.recordCount);
   }
 
   Future<int> importBackupJson(String jsonString) async {
     final decoded = jsonDecode(jsonString);
-    if (decoded is! Map<String, dynamic> || decoded['tables'] is! Map) {
+    if (decoded is! Map<String, dynamic> ||
+        decoded['app'] != 'Edged' ||
+        decoded['tables'] is! Map) {
       throw const FormatException('Invalid Edged backup file.');
+    }
+
+    final schemaVersion = decoded['schemaVersion'];
+    if (schemaVersion is! int ||
+        schemaVersion < 1 ||
+        schemaVersion > currentSchemaVersion) {
+      throw FormatException(
+        'Unsupported backup schema version: $schemaVersion (max supported: $currentSchemaVersion).',
+      );
     }
 
     final tables = Map<String, dynamic>.from(decoded['tables'] as Map);
@@ -70,11 +95,26 @@ class BackupService {
       for (final table in _tables) {
         final rawRows = tables[table];
         if (rawRows is! List) continue;
+        final colInfo = await txn.rawQuery('PRAGMA table_info($table)');
+        final allowedCols = {
+          for (final c in colInfo)
+            if (c['name'] is String) c['name'] as String,
+        };
+        if (allowedCols.isEmpty) continue;
+
         for (final item in rawRows) {
           if (item is Map) {
+            final sanitized = <String, Object?>{};
+            for (final entry in item.entries) {
+              final key = entry.key.toString();
+              if (allowedCols.contains(key)) {
+                sanitized[key] = entry.value;
+              }
+            }
+            if (sanitized.isEmpty) continue;
             await txn.insert(
               table,
-              Map<String, Object?>.from(item),
+              sanitized,
               conflictAlgorithm: ConflictAlgorithm.replace,
             );
             restored++;
