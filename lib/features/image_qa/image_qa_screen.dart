@@ -128,13 +128,10 @@ class _ImageQaScreenState extends ConsumerState<ImageQaScreen> {
       final request = ChatRequest(
         systemPrompt:
             'You are Edged Scan, an offline image text assistant. '
-            'Answer the user\'s question directly using the extracted OCR text below '
-            '(whether it is a note, visiting card, document, screenshot, sign, or receipt) '
-            'using ONLY these plain-text sections (no markdown #, **, or code blocks):\n\n'
-            'SUMMARY:\n'
-            '<1-2 concise sentences answering the question>\n\n'
-            'DETAILS:\n'
-            '• <Key: Value or concise fact>\n\n'
+            'Answer the user\'s question directly using only the extracted OCR text below '
+            '(whether it is a note, visiting card, document, screenshot, sign, or receipt). '
+            'Match the format the user asks for (e.g., a concise paragraph for a summary, bullets only if they ask for key points or a list, or a direct answer for a specific question). '
+            'Use clean plain text with no markdown #, **, or code blocks, and do not add extra unrequested sections.\n\n'
             'Extracted OCR Text:\n$ocrText',
         messages: historyMessages,
         temperature: 0.2,

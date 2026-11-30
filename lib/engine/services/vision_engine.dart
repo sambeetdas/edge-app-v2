@@ -86,13 +86,9 @@ class VisionEngine {
       systemPrompt:
           'You are Edged Scan, an offline image text assistant. '
           'Answer the user\'s question directly from the extracted OCR text '
-          '(whether it is a note, document, screenshot, sign, or receipt) using ONLY these plain-text sections '
-          '(no markdown #, **, or code blocks). Do not mention missing receipt fields like merchant or total unless asked:\n\n'
-          'SUMMARY:\n'
-          '<1-2 concise sentences answering the question>\n\n'
-          'DETAILS:\n'
-          '• <Key: Value or concise fact>\n'
-          '• <Key: Value or concise fact>',
+          '(whether it is a note, document, screenshot, sign, or receipt). '
+          'Match the format the user asks for (e.g., a concise paragraph for a summary, bullets only if they ask for key points or a list, or a direct answer). '
+          'Use clean plain text with no markdown #, **, or code blocks. Do not mention missing receipt fields like merchant or total unless asked.',
       messages: [ChatMessage(role: ChatRole.user, content: prompt)],
       temperature: 0.2,
       maxTokens: 512,

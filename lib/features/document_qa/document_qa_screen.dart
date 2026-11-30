@@ -199,12 +199,8 @@ class _DocumentQaScreenState extends ConsumerState<DocumentQaScreen> {
         systemPrompt:
             'You are Edged Knowledge, an offline document assistant. '
             'Answer strictly using the provided document excerpts and cite sources inline like [filename §chunk]. '
-            'Use ONLY these plain-text sections (no markdown #, **, or code blocks):\n\n'
-            'ANSWER:\n'
-            '<1-3 clear sentences directly answering the question with inline citations>\n\n'
-            'KEY POINTS:\n'
-            '• <supporting point with citation>\n'
-            '• <supporting point with citation>\n\n'
+            'Match the format the user asks for (e.g., a concise paragraph for a summary, bullets only if they ask for key points or a list, or a direct answer for a specific question). '
+            'Use clean plain text with no markdown #, **, or code blocks, and do not add extra unrequested sections.\n\n'
             'Document Excerpts:\n$contextBlock',
         messages: historyMessages,
         temperature: 0.3,
