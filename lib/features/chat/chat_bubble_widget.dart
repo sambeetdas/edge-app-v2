@@ -137,6 +137,32 @@ class ChatBubbleWidget extends StatelessWidget {
                 textColor: textColor,
                 isDark: isDark,
               ),
+            if (!bubble.isUser && bubble.isStreaming && rawContent.isNotEmpty)
+              Padding(
+                padding: const EdgeInsets.only(top: 8),
+                child: Row(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    SizedBox(
+                      width: 12,
+                      height: 12,
+                      child: CircularProgressIndicator(
+                        strokeWidth: 2,
+                        color: textColor.withValues(alpha: 0.75),
+                      ),
+                    ),
+                    const SizedBox(width: 8),
+                    Text(
+                      'Generating…',
+                      style: TextStyle(
+                        color: textColor.withValues(alpha: 0.75),
+                        fontStyle: FontStyle.italic,
+                        fontSize: 12.5,
+                      ),
+                    ),
+                  ],
+                ),
+              ),
             if (!bubble.isUser && !bubble.isStreaming && rawContent.isNotEmpty)
               Wrap(
                 spacing: 4,
