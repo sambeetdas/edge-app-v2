@@ -8,6 +8,7 @@ import 'package:image_picker/image_picker.dart';
 import '../../core/utils/formatters.dart';
 import '../../core/widgets/structured_response_card.dart';
 import '../../data/services/agent_service.dart';
+import '../../data/services/knowledge_service.dart';
 import '../../engine/models/chat_models.dart';
 import '../../providers/app_providers.dart';
 import '../../providers/model_loader_helper.dart';
@@ -75,6 +76,23 @@ class _ImageQaScreenState extends ConsumerState<ImageQaScreen> {
     }
   }
 
+  static final _scanGeneralIntentRe = RegExp(
+    r'\b(summarize|summary|summarise|extract|explain|describe|list|read|translate|key points|dates|total|amount|price|items|email|phone|number|name|address|contact|it|this|that|them|above|more|details|elaborate|clarify|all text|code|formula|equation|math|symbol|snippet|function|calculate)\b',
+    caseSensitive: false,
+  );
+
+  bool _isRelevantToScan(String question, String ocrText) {
+    if (_scanGeneralIntentRe.hasMatch(question)) return true;
+    final lowerQ = question.trim().toLowerCase();
+    if (lowerQ.length >= 2 && ocrText.toLowerCase().contains(lowerQ)) {
+      return true;
+    }
+    final qTokens = KnowledgeService.tokenize(question).toSet();
+    if (qTokens.isEmpty) return true;
+    final ocrTokens = KnowledgeService.tokenize(ocrText).toSet();
+    return qTokens.any(ocrTokens.contains);
+  }
+
   Future<void> _ask() async {
     final file = _selectedImage;
     final question = _questionCtrl.text.trim();
@@ -95,6 +113,17 @@ class _ImageQaScreenState extends ConsumerState<ImageQaScreen> {
           setState(() {
             _error =
                 'No readable text was detected in this image. Try a clearer photo.';
+            _isAsking = false;
+          });
+        }
+        return;
+      }
+
+      if (!_isRelevantToScan(question, ocrText)) {
+        if (mounted) {
+          setState(() {
+            _ocrText = ocrText;
+            _error = 'No relevant text matched your question in this scan.';
             _isAsking = false;
           });
         }
@@ -131,7 +160,8 @@ class _ImageQaScreenState extends ConsumerState<ImageQaScreen> {
             'Answer the user\'s question directly using only the extracted OCR text below '
             '(whether it is a note, visiting card, document, screenshot, sign, or receipt). '
             'Match the format the user asks for (e.g., a concise paragraph for a summary, bullets only if they ask for key points or a list, or a direct answer for a specific question). '
-            'Use clean plain text with no markdown #, **, or code blocks, and do not add extra unrequested sections.\n\n'
+            'Preserve any code, math formulas, and special characters verbatim (wrap code in fenced ``` blocks). '
+            'If the OCR text does not contain the answer, reply ONLY with: This information is not in the scanned image.\n\n'
             'Extracted OCR Text:\n$ocrText',
         messages: historyMessages,
         temperature: 0.2,
@@ -148,14 +178,17 @@ class _ImageQaScreenState extends ConsumerState<ImageQaScreen> {
         if (nowMs - lastUiMs >= 80) {
           lastUiMs = nowMs;
           if (mounted) {
-            setState(() => turn.answer = Formatters.stripMarkdown(sb.toString()));
+            setState(
+              () => turn.answer =
+                  Formatters.stripThinkAndControlTokens(sb.toString()),
+            );
           }
         }
       }
 
       if (mounted) {
         setState(() {
-          turn.answer = Formatters.stripMarkdown(sb.toString());
+          turn.answer = Formatters.stripThinkAndControlTokens(sb.toString());
           _isAsking = false;
         });
       }

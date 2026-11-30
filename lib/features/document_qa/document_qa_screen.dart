@@ -135,6 +135,11 @@ class _DocumentQaScreenState extends ConsumerState<DocumentQaScreen> {
     await _loadDocs();
   }
 
+  static final _followUpRe = RegExp(
+    r'\b(it|this|that|them|those|above|more|elaborate|clarify|detail|details|expand|example|point|points|first|second|third|why|how so)\b',
+    caseSensitive: false,
+  );
+
   Future<void> _ask() async {
     final question = _questionCtrl.text.trim();
     if (_docs.isEmpty || question.isEmpty || _isAsking) return;
@@ -151,9 +156,12 @@ class _DocumentQaScreenState extends ConsumerState<DocumentQaScreen> {
           .read(knowledgeServiceProvider)
           .searchChunks(question, topK: 4);
 
-      // For conversational follow-ups inside an active thread (e.g. "explain point 2"),
-      // reuse the previous turn's excerpts if no new keywords matched directly.
-      if (matches.isEmpty && _turns.isNotEmpty && _lastCitations.isNotEmpty) {
+      // Only reuse prior excerpts when the user asks a genuine contextual follow-up
+      // (e.g. "elaborate on point 2" or "explain that more"), not an off-topic question.
+      if (matches.isEmpty &&
+          _turns.isNotEmpty &&
+          _lastCitations.isNotEmpty &&
+          _followUpRe.hasMatch(question)) {
         matches = _lastCitations;
       }
 
@@ -200,7 +208,8 @@ class _DocumentQaScreenState extends ConsumerState<DocumentQaScreen> {
             'You are Edged Knowledge, an offline document assistant. '
             'Answer strictly using the provided document excerpts and cite sources inline like [filename §chunk]. '
             'Match the format the user asks for (e.g., a concise paragraph for a summary, bullets only if they ask for key points or a list, or a direct answer for a specific question). '
-            'Use clean plain text with no markdown #, **, or code blocks, and do not add extra unrequested sections.\n\n'
+            'Preserve any code, math formulas, and special characters verbatim (wrap code in fenced ``` blocks). '
+            'If the excerpts do not contain the answer, reply ONLY with: This information is not in your indexed documents.\n\n'
             'Document Excerpts:\n$contextBlock',
         messages: historyMessages,
         temperature: 0.3,
@@ -220,7 +229,7 @@ class _DocumentQaScreenState extends ConsumerState<DocumentQaScreen> {
           lastUiMs = nowMs;
           if (mounted) {
             setState(() {
-              turn.answer = Formatters.stripMarkdown(sb.toString());
+              turn.answer = Formatters.stripThinkAndControlTokens(sb.toString());
             });
           }
         }
@@ -228,7 +237,7 @@ class _DocumentQaScreenState extends ConsumerState<DocumentQaScreen> {
 
       if (mounted) {
         setState(() {
-          turn.answer = Formatters.stripMarkdown(sb.toString());
+          turn.answer = Formatters.stripThinkAndControlTokens(sb.toString());
           _isAsking = false;
         });
       }

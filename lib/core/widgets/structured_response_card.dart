@@ -61,7 +61,9 @@ class StructuredResponseCard extends StatelessWidget {
               topBadges!,
             ],
             const Divider(height: 20),
-            if (sections.isEmpty)
+            if (text.contains('```'))
+              _CodeAwareView(text: text)
+            else if (sections.isEmpty)
               _PlainLinesView(text: text)
             else
               Column(
@@ -84,6 +86,7 @@ class StructuredResponseCard extends StatelessWidget {
   }
 
   static List<_ParsedSection> _parseSections(String raw) {
+    if (raw.contains('```')) return const [];
     final lines = raw.split('\n');
     final result = <_ParsedSection>[];
     String? currentTitle;
@@ -275,6 +278,119 @@ class _StyledLine extends StatelessWidget {
           Expanded(child: textWidget),
         ],
       ),
+    );
+  }
+}
+
+class _CodeAwareView extends StatelessWidget {
+  final String text;
+
+  const _CodeAwareView({required this.text});
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    final isDark = theme.brightness == Brightness.dark;
+    final fence = RegExp(r'```([a-zA-Z0-9_+-]*)\n?([\s\S]*?)```');
+    final widgets = <Widget>[];
+    var cursor = 0;
+
+    for (final m in fence.allMatches(text)) {
+      if (m.start > cursor) {
+        final prose = text.substring(cursor, m.start).trim();
+        if (prose.isNotEmpty) {
+          widgets.add(_PlainLinesView(text: prose));
+          widgets.add(const SizedBox(height: 10));
+        }
+      }
+      final lang = (m.group(1) ?? '').trim();
+      final code = (m.group(2) ?? '').trimRight();
+      final bg = isDark ? const Color(0xFF0E1117) : const Color(0xFFF1F3F8);
+      final headerBg =
+          isDark ? const Color(0xFF181D27) : const Color(0xFFE3E7F0);
+      final fg = isDark ? const Color(0xFFE6EDF3) : const Color(0xFF1F2328);
+
+      widgets.add(
+        Container(
+          width: double.infinity,
+          decoration: BoxDecoration(
+            color: bg,
+            borderRadius: BorderRadius.circular(12),
+            border: Border.all(
+              color: (isDark ? Colors.white : Colors.black)
+                  .withValues(alpha: 0.12),
+            ),
+          ),
+          clipBehavior: Clip.antiAlias,
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              Container(
+                color: headerBg,
+                padding: const EdgeInsets.only(left: 12, right: 4),
+                child: Row(
+                  children: [
+                    Text(
+                      lang.isEmpty ? 'code' : lang,
+                      style: TextStyle(
+                        fontSize: 12,
+                        fontWeight: FontWeight.w600,
+                        color: fg.withValues(alpha: 0.75),
+                      ),
+                    ),
+                    const Spacer(),
+                    TextButton.icon(
+                      onPressed: () {
+                        Clipboard.setData(ClipboardData(text: code));
+                        ScaffoldMessenger.of(context).showSnackBar(
+                          const SnackBar(
+                            content: Text('Code copied'),
+                            duration: Duration(seconds: 1),
+                          ),
+                        );
+                      },
+                      style: TextButton.styleFrom(
+                        foregroundColor: fg.withValues(alpha: 0.85),
+                        minimumSize: const Size(48, 36),
+                        padding: const EdgeInsets.symmetric(horizontal: 8),
+                      ),
+                      icon: const Icon(Icons.copy_rounded, size: 14),
+                      label: const Text('Copy', style: TextStyle(fontSize: 12)),
+                    ),
+                  ],
+                ),
+              ),
+              SingleChildScrollView(
+                scrollDirection: Axis.horizontal,
+                padding: const EdgeInsets.all(12),
+                child: SelectableText(
+                  code,
+                  style: TextStyle(
+                    fontFamily: 'monospace',
+                    fontSize: 13,
+                    height: 1.45,
+                    color: fg,
+                  ),
+                ),
+              ),
+            ],
+          ),
+        ),
+      );
+      widgets.add(const SizedBox(height: 10));
+      cursor = m.end;
+    }
+
+    if (cursor < text.length) {
+      final tail = text.substring(cursor).trim();
+      if (tail.isNotEmpty) {
+        widgets.add(_PlainLinesView(text: tail));
+      }
+    }
+
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: widgets,
     );
   }
 }

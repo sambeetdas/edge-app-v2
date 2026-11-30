@@ -32,6 +32,21 @@ class Formatters {
     return DateFormat.MMMd().format(local);
   }
 
+  /// Strips only `<think>` reasoning blocks and chat-template control tokens,
+  /// preserving code blocks, math formulas, operators (`*`, `**`, `__`), and special characters.
+  static String stripThinkAndControlTokens(String input) {
+    var out = input;
+    out = out.replaceAll(RegExp(r'<think>[\s\S]*?</think>', caseSensitive: false), '');
+    out = out.replaceAll(RegExp(r'<think>[\s\S]*$', caseSensitive: false), '');
+    out = out.replaceAll(RegExp(r'</think>', caseSensitive: false), '');
+    out = out.replaceAll(
+      RegExp(r'<\|?(?:im_start|im_end|endoftext|end|start_of_turn|end_of_turn)\|?>'),
+      '',
+    );
+    out = out.replaceAll(RegExp(r'\n{3,}'), '\n\n');
+    return out.trim();
+  }
+
   /// Strips thinking tags and markdown markers for clean bubble display.
   static String stripMarkdown(String input) {
     var out = input;

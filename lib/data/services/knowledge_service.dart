@@ -152,7 +152,7 @@ class KnowledgeService {
   }
 
   static final _overviewIntentRe = RegExp(
-    r'\b(explain|summarize|summary|summarise|overview|describe|outline|takeaways|highlights|key points|what is this|about this|tell me about)\b',
+    r'\b(explain|summarize|summary|summarise|overview|describe|outline|takeaways|highlights|key points|what is this|about this|tell me about|code|formula|equation|math|symbol|snippet|function|calculate)\b',
     caseSensitive: false,
   );
 
@@ -262,7 +262,6 @@ class KnowledgeService {
     return scored.take(topK).toList();
   }
 
-  @visibleForTesting
   static List<String> tokenize(String text) {
     return RegExp(r'[a-z0-9]{2,}')
         .allMatches(text.toLowerCase())
